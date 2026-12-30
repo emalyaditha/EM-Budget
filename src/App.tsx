@@ -587,9 +587,7 @@ export default function App() {
           // sync safety guard (isEmailLoadedFromCloud) still blocks auto-push
           // until a pull succeeds, so painting early cannot clobber cloud data.
           const localState = migrateStateCards(loadStateFromStorage(DEFAULT_APP_STATE, email));
-          if (localState.transactions.length > 0 || (localState.cashAccounts || []).length > 0) {
-            setState(localState);
-          }
+          setState(localState);
           setIsUnlocked(true);
           setIsCheckingAuth(false);
 
@@ -1052,6 +1050,14 @@ export default function App() {
     targetAccountId: string,
     targetType: 'cash' | 'card',
   ) => {
+    const eligible =
+      targetType === 'card'
+        ? state.cards.some((c) => c.id === targetAccountId && !c.isFrozen && !c.isCanceled)
+        : state.cashAccounts.some((c) => c.id === targetAccountId);
+    if (!eligible) {
+      showToast('error', 'Choose an active account.');
+      return false;
+    }
     const incomeId = generateUniqueId('inc');
     const transactionId = generateUniqueId('trans');
 
@@ -1086,7 +1092,7 @@ export default function App() {
     const validation = validateData(TransactionSchema, newTransaction);
     if (!validation.success) {
       showToast(validation.error, 'error');
-      return;
+      return false;
     }
 
     updateState((prev) => {
@@ -1144,6 +1150,7 @@ export default function App() {
         notifications: [newNotif, ...prev.notifications],
       };
     });
+    return true;
   };
 
   // Rule: Add Expense / Invoice
@@ -1157,6 +1164,22 @@ export default function App() {
     paymentMethodType: 'cash' | 'card',
     bankCharge: number = 0,
   ) => {
+    const source =
+      paymentMethodType === 'card'
+        ? state.cards.find((c) => c.id === paymentMethodId && !c.isCanceled && !c.isFrozen)
+        : state.cashAccounts.find((c) => c.id === paymentMethodId);
+    if (!source || !Number.isFinite(bankCharge) || bankCharge < 0) {
+      showToast('error', 'Check the selected account and fee.');
+      return false;
+    }
+    const available =
+      'balance' in source
+        ? source.balance
+        : source.currentBalance + (source.cardType === 'Credit' ? (source.limit ?? 0) : 0);
+    if (compareMoney(available, addMoney(amount, bankCharge)) < 0) {
+      showToast('error', 'Insufficient funds including fees.');
+      return false;
+    }
     const expenseId = generateUniqueId('exp');
     const transactionId = generateUniqueId('trans');
 
@@ -1193,7 +1216,7 @@ export default function App() {
     const validation = validateData(TransactionSchema, newTransaction);
     if (!validation.success) {
       showToast(validation.error, 'error');
-      return;
+      return false;
     }
 
     updateState((prev) => {
@@ -1310,6 +1333,7 @@ export default function App() {
         notifications: [...newAlertNotifications, ...prev.notifications],
       };
     });
+    return true;
   };
 
   // Rule: Debt Registered
@@ -2950,7 +2974,17 @@ export default function App() {
     // (income/expense/purchase), both of which are hard-deleted below. Computed
     // from current state, outside the updater (B5).
     const target = state.transactions.find((t) => t.id === txId);
-    if (target && (target.type === 'income' || target.type === 'expense') && target.referenceId) {
+    const removedIds = new Set([txId]);
+    if (target?.type === 'transfer' && target.referenceId) {
+      for (const row of state.transactions) {
+        if (
+          row.referenceId === target.referenceId &&
+          (row.type === 'transfer' || (row.type === 'expense' && row.category === 'Transfer Fee'))
+        )
+          removedIds.add(row.id);
+      }
+      recordDeletions(userEmail, [...removedIds]);
+    } else if (target && (target.type === 'income' || target.type === 'expense') && target.referenceId) {
       recordDeletions(userEmail, [txId, target.referenceId]);
     } else if (target) {
       recordDeletions(userEmail, [txId]);
@@ -3103,37 +3137,17 @@ export default function App() {
           }
         }
       } else if (tx.type === 'transfer') {
-        // A transfer creates a pair of transactions sharing referenceId:
-        //   OUT: amount negative, deducted from source account
-        //   IN : amount positive, credited to destination account.
-        // Deleting either one reverses only that leg's balance effect.
-        if (tx.accountId && tx.accountType) {
-          // OUT leg (negative) flowed OUT of the account -> add back;
-          // IN leg (positive) flowed INTO the account -> subtract back.
-          if (tx.amount < 0) {
-            if (tx.accountType === 'cash') {
-              updatedCash = updatedCash.map((c) =>
-                c.id === tx.accountId ? { ...c, balance: addMoney(c.balance, Math.abs(tx.amount)) } : c,
-              );
-            } else {
-              updatedCards = updatedCards.map((c) =>
-                c.id === tx.accountId ? { ...c, currentBalance: addMoney(c.currentBalance, Math.abs(tx.amount)) } : c,
-              );
-            }
-          } else {
-            if (tx.accountType === 'cash') {
-              updatedCash = updatedCash.map((c) =>
-                c.id === tx.accountId ? { ...c, balance: subtractMoney(c.balance, tx.amount) } : c,
-              );
-            } else {
-              updatedCards = updatedCards.map((c) =>
-                c.id === tx.accountId ? { ...c, currentBalance: subtractMoney(c.currentBalance, tx.amount) } : c,
-              );
-            }
+        // Reverse both signed legs and the separate fee once. Older fees were stored negative.
+        for (const row of prev.transactions) {
+          if (removedIds.has(row.id) && row.accountId && row.accountType) {
+            reverseAmount(
+              Math.abs(row.amount),
+              row.accountId,
+              row.accountType,
+              row.type === 'transfer' && row.amount > 0,
+            );
           }
         }
-        // Transfer charges are recorded as their own 'expense' transaction, so they
-        // are reversed by the general expense branch, not here.
       }
 
       const nowIso = new Date().toISOString();
@@ -3151,7 +3165,7 @@ export default function App() {
 
       return {
         ...prev,
-        transactions: [auditTransaction, ...prev.transactions.filter((t) => t.id !== txId)],
+        transactions: [auditTransaction, ...prev.transactions.filter((t) => !removedIds.has(t.id))],
         cashAccounts: updatedCash,
         cards: updatedCards,
         incomes: updatedIncomes,
@@ -3178,7 +3192,7 @@ export default function App() {
   ) => {
     if (fromId === toId && fromType === toType) {
       showToast('error', 'Source and destination accounts cannot be the same.');
-      return;
+      return false;
     }
 
     const transferId = `trans-grp-${Date.now()}`;
@@ -3186,16 +3200,29 @@ export default function App() {
     const transInId = `trans-${Date.now()}-in`;
 
     // 1. Validate balance (computed from current state; B5: no side effects inside updater)
-    let sourceAccountBalance = 0;
-    if (fromType === 'cash') {
-      sourceAccountBalance = state.cashAccounts.find((c) => c.id === fromId)?.balance || 0;
-    } else {
-      sourceAccountBalance = state.cards.find((c) => c.id === fromId)?.currentBalance || 0;
+    const account = (id: string, type: 'cash' | 'card') =>
+      type === 'cash'
+        ? state.cashAccounts.find((c) => c.id === id)
+        : state.cards.find((c) => c.id === id && !c.isCanceled && !c.isFrozen);
+    const source = account(fromId, fromType);
+    if (
+      !source ||
+      !account(toId, toType) ||
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      !Number.isFinite(charge) ||
+      charge < 0
+    ) {
+      showToast('error', 'Check both accounts, amount and fee.');
+      return false;
     }
-
+    const sourceAccountBalance =
+      'balance' in source
+        ? source.balance
+        : source.currentBalance + (source.cardType === 'Credit' ? (source.limit ?? 0) : 0);
     if (compareMoney(sourceAccountBalance, addMoney(amount, charge)) < 0) {
       showToast('error', 'Insufficient balance in the source account including transfer charges.');
-      return;
+      return false;
     }
 
     updateState((prev) => {
@@ -3277,7 +3304,7 @@ export default function App() {
           id: transFeeId,
           type: 'expense',
           title: `Transfer Fee/Charge: ${fromName} to ${toName}`,
-          amount: -charge,
+          amount: charge,
           date,
           category: 'Transfer Fee',
           accountId: fromId,
@@ -3296,6 +3323,7 @@ export default function App() {
         transactions: [...newTransactions, ...prev.transactions],
       };
     });
+    return true;
   };
   const handleEditTransaction = (txId: string, newData: TransactionUpdate) => {
     updateState((prev) => {
@@ -3317,6 +3345,30 @@ export default function App() {
         }
       };
 
+      if (tx.type === 'transfer') {
+        const stamp = new Date().toISOString();
+        return {
+          ...prev,
+          transactions: prev.transactions.map((row) => {
+            if (row.id === tx.id)
+              return {
+                ...row,
+                title: newData.title,
+                date: newData.date,
+                category: newData.category,
+                updated_at: stamp,
+                updatedAt: stamp,
+              };
+            if (
+              tx.referenceId &&
+              row.referenceId === tx.referenceId &&
+              (row.type === 'transfer' || row.category === 'Transfer Fee')
+            )
+              return { ...row, date: newData.date, updated_at: stamp, updatedAt: stamp };
+            return row;
+          }),
+        };
+      }
       // 1. Reverse the old transaction
       if (tx.type === 'income' || tx.type === 'deposit' || tx.type === 'financing') {
         if (tx.accountId && tx.accountType) changeBalance(-tx.amount, tx.accountId, tx.accountType);
@@ -3331,14 +3383,28 @@ export default function App() {
         changeBalance(-newData.amount, newData.accountId, newData.accountType);
       }
 
-      const updatedIncomes = [...prev.incomes];
+      let updatedIncomes = [...prev.incomes];
       let updatedExpenses = [...prev.expenses];
       let updatedDebts = [...prev.debts];
 
       const nowIso = new Date().toISOString();
 
       if (tx.type === 'income') {
-        /* No linked income record update required */
+        updatedIncomes = updatedIncomes.map((income) =>
+          income.id === tx.referenceId
+            ? {
+                ...income,
+                amount: newData.amount,
+                source: newData.title,
+                category: newData.category as CategoryIncome,
+                date: newData.date,
+                targetAccountId: newData.accountId,
+                targetType: newData.accountType,
+                updated_at: nowIso,
+                updatedAt: nowIso,
+              }
+            : income,
+        );
       } else if (tx.type === 'expense') {
         updatedExpenses = updatedExpenses.map((e) =>
           e.id === tx.referenceId
@@ -3809,9 +3875,7 @@ export default function App() {
                 // the cloud sync land in the background (same pattern as the
                 // mount boot gate). Local edits survive via mergeCloudIntoLocal.
                 const localState = migrateStateCards(loadStateFromStorage(DEFAULT_APP_STATE, email));
-                if (localState.transactions.length > 0 || (localState.cashAccounts || []).length > 0) {
-                  setState(localState);
-                }
+                setState(localState);
                 setIsUnlocked(true);
                 setActiveTab('dashboard');
                 const generation = ++ledgerGeneration.current;
@@ -4026,6 +4090,10 @@ export default function App() {
                     <div className="entry-workspace">
                       <div className="col-span-1 lg:col-span-5 xl:col-span-4 w-full">
                         <InflowsOutflows
+                          transactions={state.transactions}
+                          onWithdraw={(card, wallet, amount, note, date) =>
+                            handleTransferFunds(card, 'card', wallet, 'cash', amount, note, date)
+                          }
                           cashAccounts={state.cashAccounts}
                           cards={state.cards}
                           onAddIncome={handleAddIncome}

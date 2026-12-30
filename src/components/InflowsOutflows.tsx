@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import type { CashAccount, BankCard, CategoryIncome, CategoryExpense } from '../types';
 import { PlusCircle, MinusCircle, Sparkles } from 'lucide-react';
 import { useNotifications } from '../context/NotificationContext';
-import ReceiptScanner from './ReceiptScanner';
+import BankSmsImport, { type SmsProps } from './BankSmsImport';
+import { addMoney, compareMoney } from '../lib/money';
 import { todayLocal, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../utils';
 import { CategoryChip } from './ui/CategoryChip';
 
-interface InflowsOutflowsProps {
+interface InflowsOutflowsProps extends SmsProps {
   cashAccounts: CashAccount[];
   cards: BankCard[];
   onAddIncome: (
@@ -16,23 +17,14 @@ interface InflowsOutflowsProps {
     category: CategoryIncome,
     targetId: string,
     targetType: 'cash' | 'card',
-  ) => void;
-  onAddExpense: (
-    title: string,
-    description: string,
-    amount: number,
-    date: string,
-    category: CategoryExpense,
-    paymentMethodId: string,
-    paymentMethodType: 'cash' | 'card',
-    bankCharge?: number,
-  ) => void;
-  currency: string;
+  ) => boolean;
 }
 
 export default function InflowsOutflows({
   cashAccounts,
   cards,
+  transactions,
+  onWithdraw,
   onAddIncome,
   onAddExpense,
   currency,
@@ -67,18 +59,19 @@ export default function InflowsOutflows({
   const expTargetRef = React.useRef<HTMLSelectElement>(null);
 
   React.useEffect(() => {
+    const activeCard = cards.find((c) => !c.isFrozen && !c.isCanceled);
     if (cashAccounts.length > 0 && !incTargetId) {
       setIncTargetId(cashAccounts[0].id);
       setIncTargetType('cash');
-    } else if (cards.length > 0 && !incTargetId) {
-      setIncTargetId(cards[0].id);
+    } else if (activeCard && !incTargetId) {
+      setIncTargetId(activeCard.id);
       setIncTargetType('card');
     }
     if (cashAccounts.length > 0 && !expMethodId) {
       setExpMethodId(cashAccounts[0].id);
       setExpMethodType('cash');
-    } else if (cards.length > 0 && !expMethodId) {
-      setExpMethodId(cards[0].id);
+    } else if (activeCard && !expMethodId) {
+      setExpMethodId(activeCard.id);
       setExpMethodType('card');
     }
   }, [cashAccounts, cards, incTargetId, expMethodId]);
@@ -104,7 +97,7 @@ export default function InflowsOutflows({
         const [id, type] = target.split(':');
         if (type === 'card') {
           const m = cards.find((c) => c.id === id);
-          if (m && m.isFrozen) errs.target = 'Card is FROZEN';
+          if (!m || m.isCanceled || m.isFrozen) errs.target = 'Choose an active card';
         }
       }
     }
@@ -129,9 +122,9 @@ export default function InflowsOutflows({
       if (!amtStr) errs.amount = 'Amount required';
       else {
         const n = parseFloat(amtStr);
-        const charge = expMethodType === 'card' ? parseFloat(expBankCharge) || 0 : 0;
-        if (isNaN(n)) errs.amount = 'Must be a number';
-        else if (n <= 0) errs.amount = 'Must be positive';
+        const charge = methodType === 'card' ? parseFloat(expBankCharge) || 0 : 0;
+        if (!Number.isFinite(n) || n <= 0 || charge < 0 || !Number.isFinite(charge))
+          errs.amount = 'Check the amount and fee';
         else if (methodId) {
           let avail = 0;
           if (methodType === 'cash') {
@@ -141,7 +134,7 @@ export default function InflowsOutflows({
             const m = cards.find((c) => c.id === methodId);
             if (m) avail = m.cardType === 'Credit' ? (m.limit ?? 0) + m.currentBalance : m.currentBalance;
           }
-          if (avail < n + charge)
+          if (compareMoney(avail, addMoney(n, charge)) < 0)
             errs.amount = `Insufficient — need ${currency} ${(n + charge).toLocaleString()}, avail ${currency} ${avail.toLocaleString()}`;
         }
       }
@@ -150,7 +143,7 @@ export default function InflowsOutflows({
       if (!methodId) errs.methodId = 'Source required';
       else if (methodType === 'card') {
         const m = cards.find((c) => c.id === methodId);
-        if (m && m.isFrozen) errs.methodId = 'Card is FROZEN';
+        if (!m || m.isCanceled || m.isFrozen) errs.methodId = 'Choose an active card';
       }
     }
     setExpErrors(errs);
@@ -169,7 +162,15 @@ export default function InflowsOutflows({
     }
     setIsProcessing(true);
     try {
-      await onAddIncome(parseFloat(incAmount), incDate, incSource || 'Inflow', incCategory, incTargetId, incTargetType);
+      const saved = await onAddIncome(
+        parseFloat(incAmount),
+        incDate,
+        incSource || 'Inflow',
+        incCategory,
+        incTargetId,
+        incTargetType,
+      );
+      if (!saved) return;
       setIncAmount('');
       setIncSource('');
       setIncCategory('Salary');
@@ -195,7 +196,7 @@ export default function InflowsOutflows({
     }
     setIsProcessing(true);
     try {
-      await onAddExpense(
+      const saved = await onAddExpense(
         expTitle || 'Invoice',
         expDesc || 'Charge',
         parseFloat(expAmount),
@@ -205,6 +206,7 @@ export default function InflowsOutflows({
         expMethodType,
         expMethodType === 'card' ? parseFloat(expBankCharge) || 0 : 0,
       );
+      if (!saved) return;
       setExpAmount('');
       setExpTitle('');
       setExpDesc('');
@@ -231,45 +233,6 @@ export default function InflowsOutflows({
     setInsufficiencyError(null);
     if (expSubmitted) validateExpense(expTitle, expDesc, expAmount, id, type as 'cash' | 'card', true);
   };
-  const handleScanSuccess = (data: {
-    transactionType: 'income' | 'expense';
-    title: string;
-    amount: number;
-    date: string;
-    category: string;
-    description: string;
-    bankCharge?: number;
-  }) => {
-    if (data.transactionType === 'income') {
-      setToggleForm('income');
-      setIncSource(data.title || '');
-      setIncAmount(data.amount ? data.amount.toString() : '');
-      const cats: CategoryIncome[] = ['Salary', 'Freelance', 'Business', 'Bonus', 'Commission', 'Other'];
-      setIncCategory(cats.find((c) => c.toLowerCase() === data.category.toLowerCase()) || 'Other');
-      if (data.date) setIncDate(data.date);
-    } else {
-      setToggleForm('expense');
-      setExpTitle(data.title || '');
-      setExpDesc(data.description || '');
-      setExpAmount(data.amount ? data.amount.toString() : '');
-      const cats: CategoryExpense[] = [
-        'Food',
-        'Transport',
-        'Shopping',
-        'Utilities',
-        'Rent',
-        'Entertainment',
-        'Medical',
-        'Education',
-        'Insurance',
-        'Other',
-      ];
-      setExpCategory(cats.find((c) => c.toLowerCase() === data.category.toLowerCase()) || 'Other');
-      if (data.date) setExpDate(data.date);
-      if (data.bankCharge) setExpBankCharge(data.bankCharge.toString());
-    }
-  };
-
   return (
     <div id="inflows-outflows-view" className="space-y-5">
       {/* Pill toggle — Aivo $126k pills */}
@@ -293,10 +256,7 @@ export default function InflowsOutflows({
         </button>
       </div>
 
-      <details className="scan-disclosure">
-        <summary>Scan a receipt or bill</summary>
-        <ReceiptScanner onScanSuccess={handleScanSuccess} currency={currency} />
-      </details>
+      <BankSmsImport {...{ cards, cashAccounts, currency, transactions, onWithdraw, onAddExpense }} />
 
       <div className="card p-5 md:p-6 relative overflow-hidden">
         <div className="rainbow-bar absolute top-0 left-0 right-0 !h-1 opacity-80" />

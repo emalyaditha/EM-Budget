@@ -1,4 +1,5 @@
-﻿import React, { useState } from 'react';
+﻿import { addMoney, compareMoney } from '../lib/money';
+import React, { useState } from 'react';
 import type { CashAccount, BankCard } from '../types';
 import { ArrowRightLeft } from 'lucide-react';
 import { useNotifications } from '../context/NotificationContext';
@@ -16,7 +17,7 @@ interface TransferFundsProps {
     note: string,
     date: string,
     charge: number,
-  ) => void;
+  ) => boolean;
 }
 
 export default function TransferFunds({ cashAccounts, cards, currency, onTransferFunds }: TransferFundsProps) {
@@ -87,13 +88,13 @@ export default function TransferFunds({ cashAccounts, cards, currency, onTransfe
       else parsedCharge = n;
     }
     if (from && !errs.amount && !errs.charge) {
-      const total = parsedAmount + parsedCharge;
+      const total = addMoney(parsedAmount, parsedCharge);
       const src = accounts.find((a) => `${a.type}-${a.id}` === from);
       if (src) {
         let bal = 0;
         if (src.type === 'cash') bal = cashAccounts.find((c) => c.id === src.id)?.balance ?? 0;
         else bal = cards.find((c) => c.id === src.id)?.currentBalance ?? 0;
-        if (total > bal)
+        if (compareMoney(total, bal) > 0)
           errs.amount = `Total ${currency} ${total.toLocaleString()} exceeds ${currency} ${bal.toLocaleString()}`;
       }
     }
@@ -115,7 +116,7 @@ export default function TransferFunds({ cashAccounts, cards, currency, onTransfe
     const source = accounts.find((a) => `${a.type}-${a.id}` === fromAccount);
     const destination = accounts.find((a) => `${a.type}-${a.id}` === toAccount);
     if (!source || !destination) return;
-    onTransferFunds(
+    const saved = onTransferFunds(
       source.id,
       source.type,
       destination.id,
@@ -125,6 +126,7 @@ export default function TransferFunds({ cashAccounts, cards, currency, onTransfe
       transferDate,
       charge ? parseFloat(charge) : 0,
     );
+    if (!saved) return;
     setAmount('');
     setCharge('');
     setNote('');
