@@ -274,6 +274,7 @@ export default function App() {
   const profileRef = useFocusTrap<HTMLDivElement>(isProfileOpen, () => setIsProfileOpen(false));
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
+  const ledgerGeneration = useRef(0);
   const [userEmail, setUserEmail] = useState<string>('');
   useEffect(() => {
     const gp = pendingGoogleProfile.current;
@@ -595,6 +596,7 @@ export default function App() {
           // BACKGROUND HYDRATION: cloud pull + config + app-lock now run
           // without blocking the UI. If the user edits while this is in
           // flight, mergeCloudIntoLocal preserves those edits by id.
+          const generation = ++ledgerGeneration.current;
           hydrationInFlight.current = true;
           hydrationInFlight.edited = false;
           void (async () => {
@@ -605,6 +607,7 @@ export default function App() {
               const subsPromise = refreshSubscriptionsFromBackend(email, activeToken);
 
               const [result, backendSubs] = await Promise.all([syncPromise, subsPromise]);
+              if (generation !== ledgerGeneration.current) return;
 
               if (result.success && result.state) {
                 const cloudState = migrateStateCards(result.state);
@@ -3696,6 +3699,7 @@ export default function App() {
                   <button
                     onClick={() => setIsProfileOpen(true)}
                     aria-label="Open profile"
+                    title={userEmail}
                     className="w-9 h-9 rounded-full overflow-hidden border border-[var(--line)] bg-[var(--surface-2)] flex items-center justify-center text-[11px] font-bold text-[var(--ink)] hover:border-[var(--line-strong)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
                     id="header-profile-trigger"
                   >
@@ -3769,7 +3773,7 @@ export default function App() {
                 className="profile-dialog"
               >
                 <ProfileSection
-                  state={state}
+                  state={{ ...state, userProfile: { ...state.userProfile, email: userEmail } }}
                   updateState={updateState}
                   onOpenSettings={() => {
                     setIsProfileOpen(false);
@@ -3810,12 +3814,14 @@ export default function App() {
                 }
                 setIsUnlocked(true);
                 setActiveTab('dashboard');
+                const generation = ++ledgerGeneration.current;
                 hydrationInFlight.current = true;
                 hydrationInFlight.edited = false;
                 void (async () => {
                   try {
                     await ensureSupabaseConfigFromBackend();
                     const result = await syncStateFromSupabase(email);
+                    if (generation !== ledgerGeneration.current) return;
                     if (result.success && result.state) {
                       const cloudState = migrateStateCards(result.state);
                       const userEditedDuringHydration = hydrationInFlight.edited;
@@ -3834,6 +3840,7 @@ export default function App() {
                       });
                     }
                     const backendSubs = await refreshSubscriptionsFromBackend(email, token);
+                    if (generation !== ledgerGeneration.current) return;
                     if (backendSubs && backendSubs.length > 0) {
                       setState((prev) => ({
                         ...prev,
@@ -4170,6 +4177,11 @@ export default function App() {
 
               {/* System Settings overlay modal */}
               <SettingsModal
+                onLedgerWiped={(empty) => {
+                  ledgerGeneration.current++;
+                  hydrationInFlight.current = false;
+                  setState(empty);
+                }}
                 state={state}
                 userEmail={userEmail}
                 updateState={updateState}

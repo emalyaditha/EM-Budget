@@ -1,3 +1,4 @@
+import { clearLocalLedger } from '../utils';
 import React, { useState, useEffect } from 'react';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { apiUrl, safeJson } from '../lib/api';
@@ -66,6 +67,7 @@ import {
 } from '../utils';
 
 interface SettingsModalProps {
+  onLedgerWiped: (empty: AppState) => void;
   isOpen: boolean;
   onClose: () => void;
   state: AppState;
@@ -77,6 +79,7 @@ interface SettingsModalProps {
 }
 
 export default function SettingsModal({
+  onLedgerWiped,
   isOpen,
   onClose,
   state,
@@ -310,7 +313,7 @@ export default function SettingsModal({
       }
       setSyncStatus('loading');
       setSyncMessage('Wiping cloud records...');
-      const result = await truncateAllDataInSupabase(userEmail);
+      const result = await truncateAllDataInSupabase(userEmail, state);
       setPurgeLoading(false);
       setShowPurge2FA(false);
       setPurgeOtp('');
@@ -321,16 +324,12 @@ export default function SettingsModal({
         showToast('Cloud sync failure.', 'error');
         return;
       }
-      updateState((prev) => ({
-        ...prev,
-        cashAccounts: [],
-        cards: [],
-        transactions: [],
-        debts: [],
-        incomes: [],
-        expenses: [],
-        notifications: [],
-      }));
+      onLedgerWiped(result.state);
+      try {
+        clearLocalLedger(userEmail);
+      } catch {
+        throw new Error('Cloud cleared. Could not remove all local copies on this device.');
+      }
       setSyncStatus('success');
       setSyncMessage('Ledger purged.');
       showToast('Ledger purged.', 'success');
@@ -1187,7 +1186,9 @@ class CloudSyncService {
                         <AlertCircle size={13} /> Verify to wipe
                       </p>
                       <p className="text-[11px] leading-4 text-[var(--ink-2)]">
-                        Code sent to <span className="mono text-[var(--ink)]">{userEmail}</span>.
+                        This permanently deletes all financial data, including transactions, cards, loans, installments,
+                        subscriptions, budgets and savings goals. Your account and app lock stay active. Code sent to{' '}
+                        <span className="mono text-[var(--ink)]">{userEmail}</span>.
                       </p>
                       <input
                         type="text"

@@ -1,7 +1,7 @@
 import type { SupabaseClient, SupabaseClientOptions } from '@supabase/supabase-js';
 import { createClient } from '@supabase/supabase-js';
 import type { AppState, Budget, LoanGiven, SavingsGoal, Subscription } from './types';
-import { DEFAULT_APP_STATE } from './initialData';
+import { createDefaultAppState, DEFAULT_APP_STATE } from './initialData';
 import { authSession } from './services/authSession';
 import { safeJson, fetchWithTimeout, withTimeout, retryWithBackoff } from './lib/api';
 import { logger } from './lib/logger';
@@ -472,39 +472,29 @@ export async function updateAuthAccountName(email: string, name: string, avatarU
   }
 }
 
-/**
- * Truncates all user data from the database completely.
- */
-export async function truncateAllDataInSupabase(email: string): Promise<{ success: boolean; error?: string }> {
-  const client = getSupabaseClient();
-  if (!client) {
-    return { success: false, error: 'Supabase URL or Anon Key is missing or invalid.' };
-  }
+const wiping = new Set<string>();
 
+export async function truncateAllDataInSupabase(email: string, previous: AppState) {
+  const key = email.trim().toLowerCase();
+  if (!key || wiping.has(key))
+    return { success: false as const, error: 'Invalid account or wipe already in progress.' };
+  const empty = {
+    ...createDefaultAppState(),
+    userProfile: { ...previous.userProfile, email: key },
+    currency: previous.currency,
+    pinCode: previous.pinCode,
+    pinEnabled: previous.pinEnabled,
+  };
+  // Always queue a real transaction behind older writes, even for a cached empty ledger.
+  delete lastSyncedStatesCache[key];
+  const pending = syncStateToSupabase(key, empty, true);
+  wiping.add(key);
   try {
-    const tables = [
-      'ledger_states',
-      'bank_cards',
-      'cash_accounts',
-      'transactions',
-      'debts',
-      'incomes',
-      'expenses',
-      'notifications',
-      'subscriptions',
-      'spending_envelopes',
-    ];
-
-    for (const table of tables) {
-      const emailCol = getSchemaColumns(table).includes('user_email') ? 'user_email' : 'userEmail';
-      const { error } = await client.from(table).delete().eq(emailCol, email);
-      if (error) {
-        return { success: false, error: error.message };
-      }
-    }
-    return { success: true };
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : JSON.stringify(err) };
+    const result = await pending;
+    if (!result.success) return { success: false as const, error: result.error };
+    return { success: true as const, state: empty };
+  } finally {
+    wiping.delete(key);
   }
 }
 
@@ -528,6 +518,7 @@ export async function syncStateToSupabase(
   state: AppState,
   bypassSafetyGuard = false,
 ): Promise<{ success: boolean; error?: string }> {
+  if (wiping.has(email.trim().toLowerCase())) return { success: false, error: 'Ledger wipe in progress.' };
   // 0. Safety check: prevent overwriting the database if the state was never loaded in this session
   if (!bypassSafetyGuard && !isEmailLoadedFromCloud(email)) {
     logger.warn(

@@ -38,7 +38,7 @@ test.describe('Login overlay focus containment', () => {
 
     const regionsInert = await page.evaluate(() =>
       ['#header-brand-rail', 'main', 'footer', 'nav[aria-label="Bottom Navigation"]'].every((s) =>
-        document.querySelector(s)?.hasAttribute('inert'),
+        Boolean(document.querySelector(s)?.closest('[inert]')),
       ),
     );
     expect(regionsInert).toBe(true);

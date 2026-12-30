@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loginUser, registerUser, uniqueEmail, TestUser } from './auth';
+import { loginUser, registerUser, uniqueEmail, type TestUser } from './auth';
 
 /**
  * Core UI smoke: with a real, verified session the dashboard mounts and the
@@ -20,7 +20,7 @@ test.describe.serial('Core dashboard smoke', () => {
 
     await page.waitForSelector('[id="header-profile-trigger"]', { timeout: 20000 });
     await expect(page).toHaveTitle(/EM Budget/);
-    await expect(page.locator(`text=${user.email}`).first()).toBeVisible({
+    await expect(page.locator('#header-profile-trigger')).toHaveAttribute('title', user.email, {
       timeout: 20000,
     });
 
