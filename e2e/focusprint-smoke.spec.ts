@@ -45,7 +45,7 @@ test.describe.serial('M3 focus trap + print smoke', () => {
 
   test('QuickActionModal traps focus and closes on Escape', async ({ page }) => {
     await go(page);
-    const addButton = page.getByRole('button', { name: 'Add', exact: true }).first();
+    const addButton = page.getByRole('button', { name: 'Expense', exact: true }).first();
     await expect(addButton).toBeVisible({ timeout: 5000 });
     await addButton.click();
 
@@ -64,7 +64,7 @@ test.describe.serial('M3 focus trap + print smoke', () => {
 
   test('Reports print media shows report chrome and hides controls', async ({ page }) => {
     await go(page);
-    const reportsNav = page.getByRole('button', { name: 'Reports Centre' });
+    const reportsNav = page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Reports' });
     await expect(reportsNav).toBeVisible({ timeout: 5000 });
     await reportsNav.click();
 

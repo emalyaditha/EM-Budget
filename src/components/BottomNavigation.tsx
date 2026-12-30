@@ -27,7 +27,8 @@ export function BottomNavigation({
   isMoreOpen = false,
   inert = false,
 }: BottomNavigationProps) {
-  const isActive = (id: string) => (id === 'more' ? isMoreOpen : activeTab === id && !isMoreOpen);
+  const isActive = (id: string) =>
+    id === 'more' ? isMoreOpen || activeTab === 'more' : activeTab === id && !isMoreOpen;
 
   const renderItem = (tab: { id: string; label: string; icon: LucideIcon }) => {
     const active = isActive(tab.id);
@@ -56,7 +57,7 @@ export function BottomNavigation({
   };
 
   return (
-    <nav aria-label="Bottom Navigation" className="floating-nav md:hidden" inert={inert}>
+    <nav aria-label="Bottom Navigation" className="floating-nav lg:hidden" inert={inert}>
       {TABS.map(renderItem)}
       <button
         onClick={onQuickActionClick}

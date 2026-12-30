@@ -1,6 +1,7 @@
 import React, { useState, useEffect, lazy, useRef } from 'react';
+import { useFocusTrap } from './hooks/useFocusTrap';
 import { apiUrl, safeJson, fetchWithTimeout } from './lib/api';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, MotionConfig } from 'motion/react';
 import type {
   AppState,
   CashAccount,
@@ -43,26 +44,10 @@ import {
 } from './lib/installments';
 import { maybeRollCard, runCycleRollover, paymentsInCycle, cycleAnchor, deductionDate } from './lib/creditCards';
 import { authSession } from './services/authSession';
-import {
-  Plus,
-  Search,
-  Bell,
-  Wallet,
-  LayoutDashboard,
-  TrendingUp,
-  User,
-  Settings,
-  ArrowUpRight,
-  CircleDot,
-  CheckSquare,
-  Zap,
-  CloudOff,
-  Sun,
-  Moon,
-  LogOut,
-  MoreHorizontal,
-} from 'lucide-react';
+import { Search, Bell, CircleDot, CloudOff, Sun, Moon, Settings } from 'lucide-react';
 
+import { Brand, Navigation, WorkspaceMenu } from './components/Navigation';
+import { QuickActionModal } from './components/dashboard/QuickActionModal';
 import EmailLogin from './components/EmailLogin';
 import NotificationDrawer from './components/NotificationDrawer';
 import ProfileSection from './components/ProfileSection';
@@ -258,17 +243,38 @@ export default function App() {
   const [isAppLocked, setIsAppLocked] = useState(false);
   const [isAppLockInit, setIsAppLockInit] = useState(false);
   const [appLockStatus, setAppLockStatus] = useState<AppLockStatus | null>(null);
-  const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'accounts' | 'inflow_outflow' | 'budgets' | 'goals' | 'debts' | 'loans' | 'reports'
-  >('dashboard');
+  const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
+  const [quickEntry, setQuickEntry] = useState<'expense' | 'income' | null>(null);
+  const [walletAction, setWalletAction] = useState<'transfer' | 'card' | null>(null);
+  function showTransfer() {
+    setActiveTab('accounts');
+    setWalletAction('transfer');
+  }
+  useEffect(() => {
+    if (!isUnlocked || isAppLocked) return;
+    const openSearch = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === 'k' &&
+        !document.querySelector('[aria-modal="true"],dialog[open],#notification-sheet')
+      ) {
+        event.preventDefault();
+        setIsCommandPaletteOpen(true);
+      }
+    };
+    window.addEventListener('keydown', openSearch);
+    return () => window.removeEventListener('keydown', openSearch);
+  }, [isUnlocked, isAppLocked]);
   const [isNavCollapsed, setIsNavCollapsed] = useState(false);
 
   // Modals & Panels Toggles
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const profileRef = useFocusTrap<HTMLDivElement>(isProfileOpen, () => setIsProfileOpen(false));
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
+  const ledgerGeneration = useRef(0);
   const [userEmail, setUserEmail] = useState<string>('');
   useEffect(() => {
     const gp = pendingGoogleProfile.current;
@@ -292,7 +298,6 @@ export default function App() {
     });
   }, [isUnlocked, state.userProfile, userEmail]);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
-  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
 
   // Supabase real-time status tracker
   const [realtimeSyncStatus, setRealtimeSyncStatus] = useState<SyncPhase>('idle');
@@ -591,6 +596,7 @@ export default function App() {
           // BACKGROUND HYDRATION: cloud pull + config + app-lock now run
           // without blocking the UI. If the user edits while this is in
           // flight, mergeCloudIntoLocal preserves those edits by id.
+          const generation = ++ledgerGeneration.current;
           hydrationInFlight.current = true;
           hydrationInFlight.edited = false;
           void (async () => {
@@ -601,6 +607,7 @@ export default function App() {
               const subsPromise = refreshSubscriptionsFromBackend(email, activeToken);
 
               const [result, backendSubs] = await Promise.all([syncPromise, subsPromise]);
+              if (generation !== ledgerGeneration.current) return;
 
               if (result.success && result.state) {
                 const cloudState = migrateStateCards(result.state);
@@ -3603,1108 +3610,703 @@ export default function App() {
   }
 
   return (
-    <div
-      id="full-workspace-view"
-      className="min-h-[100dvh] w-full max-w-full overflow-x-hidden bg-[var(--bg)] text-[var(--ink)] flex flex-col lg:flex-row font-sans selection:bg-[var(--ink)] selection:text-[var(--bg)] antialiased relative"
-    >
-      {/* ======================= DOCKED LEFT SIDEBAR NAVIGATION (Desktop Only) ======================= */}
-      {isUnlocked && (
-        <aside
-          className={`hidden lg:flex flex-col h-screen fixed top-0 left-0 bg-[var(--surface)] border-r border-[var(--line)] backdrop-blur-xl transition-all duration-300 z-30 p-5 ${
-            isNavCollapsed ? 'w-20' : 'w-64'
-          } justify-between overflow-y-auto select-none`}
-          id="docked-desktop-sidebar"
-        >
-          <div className="space-y-6">
-            {/* Logo/Brand block */}
-            <div className={`flex items-center gap-3 ${isNavCollapsed ? 'justify-center' : ''}`}>
-              <svg
-                viewBox="0 0 100 100"
-                className="w-10 h-10 shrink-0 select-none animate-fade-in transition-all duration-200"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-                id="sidebar-logo"
-              >
-                <rect width="100" height="100" rx="22" fill="black" stroke="#52525b" strokeWidth="4px" />
-                <path
-                  d="M 34 22 C 26 22, 22 26, 22 34 L 22 44 C 22 48, 18 50, 14 50 C 18 50, 22 52, 22 56 L 22 66 C 22 74, 26 78, 34 78"
-                  stroke="white"
-                  strokeWidth="5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  fill="none"
-                />
-                <path
-                  d="M 66 22 C 74 22, 78 26, 78 34 L 78 44 C 78 48, 82 50, 86 50 C 82 50, 78 52, 78 56 L 78 66 C 78 74, 74 78, 66 78"
-                  stroke="white"
-                  strokeWidth="5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  fill="none"
-                />
-                <text
-                  x="50"
-                  y="52"
-                  fill="white"
-                  fontSize="26"
-                  fontWeight="900"
-                  fontFamily='"Inter", ui-sans-serif, system-ui, sans-serif'
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  letterSpacing="-0.02em"
-                >
-                  EM
-                </text>
-              </svg>
-              {!isNavCollapsed && (
-                <div className="animate-fade-in text-left">
-                  <h1 className="text-sm font-black tracking-tight text-[var(--ink)] uppercase leading-none">
-                    EM Budget
-                  </h1>
-                  <p className="text-[10px] text-[var(--ink-2)] mono mt-1 font-medium">Owner Device Secured</p>
-                </div>
-              )}
-            </div>
-
-            {/* Collapse Trigger button */}
-            <div className="flex justify-between items-center pointer-events-auto">
-              {!isNavCollapsed && (
-                <span className="eyebrow flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 bg-[var(--ink)] rounded-full animate-pulse" />
-                  COMMAND CENTER
-                </span>
-              )}
-              <button
-                onClick={() => setIsNavCollapsed(!isNavCollapsed)}
-                className={`p-1.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface)] border border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)] transition-all duration-200 cursor-pointer flex items-center justify-center ${isNavCollapsed ? 'mx-auto' : 'ml-auto'}`}
-                title={isNavCollapsed ? 'Expand Sidebar Layout' : 'Collapse Sidebar Layout'}
-              >
-                <Zap size={11} className="text-indigo-400" />
+    <MotionConfig reducedMotion="user">
+      <div
+        id="full-workspace-view"
+        className="min-h-[100dvh] w-full max-w-full bg-[var(--bg)] text-[var(--ink)] flex flex-col lg:flex-row font-sans selection:bg-[var(--ink)] selection:text-[var(--bg)] antialiased relative"
+      >
+        <div className="workspace-shell">
+          <div className="masthead" inert={!isUnlocked}>
+            <header id="header-brand-rail">
+              <button aria-label="Go to overview" onClick={() => setActiveTab('dashboard')}>
+                <Brand />
               </button>
-            </div>
 
-            {/* Nav Menu */}
-            <nav className="flex flex-col gap-1.5">
-              {[
-                { tab: 'dashboard', icon: <LayoutDashboard size={14} />, label: 'Overview Hub' },
-                { tab: 'accounts', icon: <Wallet size={14} />, label: 'Wallets Portfolio' },
-                { tab: 'inflow_outflow', icon: <Plus size={14} />, label: 'Ledger Registry' },
-                { tab: 'budgets', icon: <CheckSquare size={14} />, label: 'Smart Budgets' },
-                { tab: 'goals', icon: <CircleDot size={14} />, label: 'Savings Jars' },
-                { tab: 'debts', icon: <CircleDot size={14} />, label: 'Track Liabilities' },
-                { tab: 'loans', icon: <ArrowUpRight size={14} />, label: 'Track Loans Given' },
-                { tab: 'reports', icon: <TrendingUp size={14} />, label: 'Reports Centre' },
-              ].map((item) => (
-                <button
-                  key={item.tab}
-                  onClick={() => setActiveTab(item.tab as AppTab)}
-                  className={`w-full py-3 px-3.5 rounded-xl font-sans font-bold text-xs flex items-center gap-3.5 transition-all duration-200 cursor-pointer border ${
-                    activeTab === item.tab
-                      ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] shadow-md font-extrabold'
-                      : 'text-[var(--ink-2)] bg-transparent border-transparent hover:text-[var(--ink)] hover:border-[var(--line)] hover:bg-[var(--surface-2)]'
-                  } ${isNavCollapsed ? 'justify-center px-1' : ''}`}
-                  title={isNavCollapsed ? item.label : undefined}
+              <div id="header-sync-pill" className="hidden md:flex items-center justify-center flex-1 px-4">
+                <span
+                  className="mono text-[11px] inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[var(--line)] bg-[var(--surface-2)] text-[var(--ink-2)]"
+                  title={syncView.detail}
                 >
                   <span
-                    className={`shrink-0 ${activeTab === item.tab ? 'text-[var(--accent-fg)] scale-105' : 'text-[var(--ink-2)]'}`}
-                  >
-                    {item.icon}
-                  </span>
-                  {!isNavCollapsed && <span className="truncate text-left">{item.label}</span>}
-                </button>
-              ))}
-            </nav>
-          </div>
+                    className={`w-1.5 h-1.5 rounded-full ${syncView.dotClass} motion-reduce:animate-none`}
+                    aria-hidden
+                  />
+                  {syncView.label}
+                </span>
+              </div>
 
-          <div className="space-y-4">
-            <AnimatePresence>
-              {isMoreMenuOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: 4, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 4, scale: 0.98 }}
-                  transition={{ duration: 0.15 }}
-                  className="bg-[var(--surface)] border border-[var(--line)] rounded-xl shadow-lg p-2 space-y-1"
+              {/* right: controls */}
+              <div className="flex items-center gap-2 shrink-0">
+                {/* theme toggle — pill with 180ms rotate */}
+                <button
+                  onClick={toggleTheme}
+                  aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                  className="w-9 h-9 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
+                  title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
                 >
-                  {/* Toggle Theme */}
-                  <button
-                    onClick={() => {
-                      toggleTheme();
-                      setIsMoreMenuOpen(false);
-                    }}
-                    className="w-full text-left py-2 px-2.5 hover:bg-[var(--surface-2)] rounded-xl text-xs font-semibold text-[var(--ink-2)] hover:text-[var(--ink)] transition-all flex items-center gap-2.5 cursor-pointer"
+                  <motion.span
+                    key={theme}
+                    initial={{ rotate: -90, opacity: 0 }}
+                    animate={{ rotate: 0, opacity: 1 }}
+                    exit={{ rotate: 90, opacity: 0 }}
+                    transition={{ duration: 0.18, ease: 'easeOut' }}
+                    className="flex items-center justify-center"
                   >
-                    {theme === 'dark' ? (
-                      <>
-                        <Sun size={13} className="text-yellow-400" />
-                        <span>Switch to Light</span>
-                      </>
+                    {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+                  </motion.span>
+                </button>
+
+                {/* command / search */}
+                <button
+                  onClick={() => setIsCommandPaletteOpen(true)}
+                  aria-label="Open command palette"
+                  className="hidden md:inline-flex items-center gap-1.5 btn-ghost px-3 py-1.5 text-[12px] h-8"
+                >
+                  <Search size={17} />
+                  <span className="hidden md:inline">Search</span>
+                  <span className="mono text-[10px] px-1 py-0.5 rounded border border-[var(--line)] bg-[var(--surface-2)] hidden lg:inline">
+                    {' '}
+                    Ctrl K
+                  </span>
+                </button>
+                {/* mobile search icon */}
+                <button
+                  onClick={() => setIsCommandPaletteOpen(true)}
+                  aria-label="Search"
+                  className="md:hidden w-9 h-9 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center"
+                >
+                  <Search size={14} />
+                </button>
+
+                {/* notifications */}
+                <button
+                  onClick={() => setIsNotifOpen(true)}
+                  aria-label={`Notifications${state.notifications.filter((n) => !n.read).length ? ` (${state.notifications.filter((n) => !n.read).length} unread)` : ''}`}
+                  className="relative w-9 h-9 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
+                  id="header-notification-trigger"
+                >
+                  <Bell size={14} />
+                  {state.notifications.filter((n) => !n.read).length > 0 && (
+                    <span
+                      className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-[var(--danger)] border-2 border-[var(--surface)] rounded-full motion-reduce:animate-none"
+                      aria-hidden
+                    />
+                  )}
+                </button>
+
+                {/* profile avatar + sync dot */}
+                <div className="relative shrink-0" id="header-profile-cluster">
+                  <button
+                    onClick={() => setIsProfileOpen(true)}
+                    aria-label="Open profile"
+                    title={userEmail}
+                    className="w-9 h-9 rounded-full overflow-hidden border border-[var(--line)] bg-[var(--surface-2)] flex items-center justify-center text-[11px] font-bold text-[var(--ink)] hover:border-[var(--line-strong)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
+                    id="header-profile-trigger"
+                  >
+                    {state.userProfile?.avatarUrl ? (
+                      <img
+                        src={state.userProfile.avatarUrl}
+                        alt={state.userProfile.name || 'Profile'}
+                        className="w-full h-full object-cover"
+                        referrerPolicy="no-referrer"
+                      />
                     ) : (
-                      <>
-                        <Moon size={13} className="text-indigo-400" />
-                        <span>Switch to Dark</span>
-                      </>
+                      <span>{(state.userProfile?.name?.charAt(0) || 'U').toUpperCase()}</span>
                     )}
                   </button>
 
-                  {/* Logout Button */}
-                  <button
-                    onClick={() => {
-                      setIsMoreMenuOpen(false);
-                      performLogout();
-                    }}
-                    className="w-full text-left py-2 px-2.5 hover:bg-rose-50 dark:hover:bg-rose-950/20 text-[var(--danger)] hover:text-rose-600 dark:hover:text-rose-400 rounded-xl text-xs font-semibold transition-all flex items-center gap-2.5 cursor-pointer border-t border-[var(--line)] pt-2 mt-1"
-                  >
-                    <LogOut size={13} />
-                    <span>Disconnect Session</span>
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* Sidebar bottom control buttons */}
-            {!isNavCollapsed ? (
-              <div
-                className="flex items-center justify-between border-t border-[var(--line)]/60 pt-3.5 relative"
-                id="desktop-sidebar-bottom-trigger"
-              >
-                {/* Profile Card Trigger */}
-                <button
-                  onClick={() => setIsProfileOpen(true)}
-                  aria-label="Open profile"
-                  className="group flex flex-col gap-0.5 items-start text-left rounded-xl border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--surface)] hover:border-[var(--line-strong)] px-3 py-2 transition-colors cursor-pointer overflow-hidden min-w-0 flex-1 mr-2"
-                >
-                  <span className="text-[11px] font-bold text-[var(--ink)] leading-none truncate w-full">
-                    {state.userProfile?.name || 'Owner Profile'}
-                  </span>
-                  <span className="text-[10px] text-[var(--ink-2)] mono leading-none mt-1 truncate w-full">
-                    {userEmail || 'Local Vault'}
-                  </span>
-                </button>
-
-                {/* More Icon Trigger */}
-                <button
-                  onClick={() => setIsMoreMenuOpen(!isMoreMenuOpen)}
-                  className={`p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-center shrink-0 ${
-                    isMoreMenuOpen
-                      ? 'bg-[var(--ink)] border-[var(--ink)] text-[var(--accent-fg)]'
-                      : 'bg-[var(--surface-2)] hover:bg-[var(--surface)] border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)]'
-                  }`}
-                  title="More Options"
-                  id="sidebar-more-button-desktop"
-                >
-                  <MoreHorizontal size={13} />
-                </button>
-              </div>
-            ) : (
-              <div
-                className="flex flex-col items-center gap-3 border-t border-[var(--line)] pt-3.5 relative"
-                id="desktop-sidebar-bottom-trigger-collapsed"
-              >
-                <button
-                  onClick={() => setIsMoreMenuOpen(!isMoreMenuOpen)}
-                  className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-center ${
-                    isMoreMenuOpen
-                      ? 'bg-[var(--ink)] border-[var(--ink)] text-[var(--accent-fg)]'
-                      : 'bg-[var(--surface-2)] hover:bg-[var(--surface)] border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)]'
-                  }`}
-                  title="More Options"
-                  id="sidebar-more-button-desktop-collapsed"
-                >
-                  <MoreHorizontal size={13} />
-                </button>
-              </div>
-            )}
-          </div>
-        </aside>
-      )}
-      {/* ======================= CONTENT WRAPPER CANVAS AREA ======================= */}
-      <div
-        className={`flex-1 flex flex-col min-h-[100dvh] w-full max-w-full overflow-x-hidden transition-all duration-300 ${
-          isUnlocked ? (isNavCollapsed ? 'lg:pl-20' : 'lg:pl-64') : ''
-        }`}
-      >
-        {/* Top header — minimal sticky h-14, hairline ledger rule. `inert` while
-            the login overlay is up: it is fixed and covers this chrome, but an
-            overlay alone leaves everything under it in the tab order. */}
-        <header
-          className="sticky top-0 z-20 h-14 bg-[var(--surface)]/80 backdrop-blur supports-[backdrop-filter]:bg-[var(--surface)]/80 border-b border-[var(--line)] flex items-center justify-between gap-3 px-4 md:px-6"
-          id="header-brand-rail"
-          inert={!isUnlocked}
-        >
-          {/* left: breadcrumb eyebrow */}
-          <div className="flex items-center gap-3 min-w-0">
-            <span
-              className="hidden sm:inline-flex w-8 h-8 rounded-full bg-[var(--surface-2)] border border-[var(--line)] items-center justify-center text-[10px] font-bold text-[var(--ink-2)] shrink-0"
-              aria-hidden
-            >
-              EM
-            </span>
-            <div className="min-w-0">
-              <p className="eyebrow leading-none truncate">
-                {activeTab === 'dashboard'
-                  ? 'Overview'
-                  : activeTab === 'accounts'
-                    ? 'Wallets'
-                    : activeTab === 'inflow_outflow'
-                      ? 'Ledger'
-                      : activeTab === 'budgets'
-                        ? 'Budgets'
-                        : activeTab === 'goals'
-                          ? 'Goals'
-                          : activeTab === 'debts'
-                            ? 'Liabilities'
-                            : activeTab === 'loans'
-                              ? 'Loans Given'
-                              : 'Reports'}{' '}
-                <span className="text-[var(--line-strong)] mx-1">/</span>{' '}
-                <span className="text-[var(--ink)]">
-                  {activeTab === 'dashboard'
-                    ? 'Net worth'
-                    : activeTab === 'accounts'
-                      ? 'Portfolio'
-                      : activeTab === 'inflow_outflow'
-                        ? 'Inflow · Outflow'
-                        : activeTab}
-                </span>
-              </p>
-              <p className="mono text-[11px] text-[var(--ink-3)] leading-none mt-1 hidden sm:block truncate">
-                {userEmail || 'Local vault'}
-              </p>
-            </div>
-          </div>
-
-          {/* center: sync pill */}
-          <div id="header-sync-pill" className="hidden md:flex items-center justify-center flex-1 px-4">
-            <span
-              className="mono text-[11px] inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[var(--line)] bg-[var(--surface-2)] text-[var(--ink-2)]"
-              title={syncView.detail}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${syncView.dotClass} motion-reduce:animate-none`}
-                aria-hidden
-              />
-              {syncView.label}
-            </span>
-          </div>
-
-          {/* right: controls */}
-          <div className="flex items-center gap-2 shrink-0">
-            {/* theme toggle — pill with 180ms rotate */}
-            <button
-              onClick={toggleTheme}
-              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="w-9 h-9 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
-              title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
-            >
-              <motion.span
-                key={theme}
-                initial={{ rotate: -90, opacity: 0 }}
-                animate={{ rotate: 0, opacity: 1 }}
-                exit={{ rotate: 90, opacity: 0 }}
-                transition={{ duration: 0.18, ease: 'easeOut' }}
-                className="flex items-center justify-center"
-              >
-                {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-              </motion.span>
-            </button>
-
-            {/* command / search */}
-            <button
-              onClick={() => setIsCommandPaletteOpen(true)}
-              aria-label="Open command palette"
-              className="hidden sm:inline-flex items-center gap-1.5 btn-ghost px-3 py-1.5 text-[12px] h-8"
-            >
-              <Search size={13} />
-              <span className="hidden lg:inline">Search</span>
-              <span className="mono text-[10px] px-1 py-0.5 rounded border border-[var(--line)] bg-[var(--surface-2)] hidden lg:inline">
-                ⌘K
-              </span>
-            </button>
-            {/* mobile search icon */}
-            <button
-              onClick={() => setIsCommandPaletteOpen(true)}
-              aria-label="Search"
-              className="sm:hidden w-9 h-9 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center"
-            >
-              <Search size={14} />
-            </button>
-
-            {/* notifications */}
-            <button
-              onClick={() => setIsNotifOpen(true)}
-              aria-label={`Notifications${state.notifications.filter((n) => !n.read).length ? ` (${state.notifications.filter((n) => !n.read).length} unread)` : ''}`}
-              className="relative w-9 h-9 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
-              id="header-notification-trigger"
-            >
-              <Bell size={14} />
-              {state.notifications.filter((n) => !n.read).length > 0 && (
-                <span
-                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-[var(--danger)] border-2 border-[var(--surface)] rounded-full motion-reduce:animate-none"
-                  aria-hidden
-                />
-              )}
-            </button>
-
-            {/* profile avatar + sync dot */}
-            <div className="relative shrink-0" id="header-profile-cluster">
-              <button
-                onClick={() => setIsProfileOpen(true)}
-                aria-label="Open profile"
-                className="w-9 h-9 rounded-full overflow-hidden border border-[var(--line)] bg-[var(--surface-2)] flex items-center justify-center text-[11px] font-bold text-[var(--ink)] hover:border-[var(--line-strong)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
-                id="header-profile-trigger"
-              >
-                {state.userProfile?.avatarUrl ? (
-                  <img
-                    src={state.userProfile.avatarUrl}
-                    alt={state.userProfile.name || 'Profile'}
-                    className="w-full h-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <span>{(state.userProfile?.name?.charAt(0) || 'U').toUpperCase()}</span>
-                )}
-              </button>
-
-              {/* Sync is only ever shown as text on md+ (the pill) and in a footer
+                  {/* Sync is only ever shown as text on md+ (the pill) and in a footer
                   that scrolls away, so on a phone there was no way to tell whether a
                   saved edit had reached the cloud. The dot carries the colour at every
                   width; tapping it reads out the reason, since mobile has no hover. */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      showToast(
+                        syncView.detail,
+                        syncView.tone === 'synced' ? 'success' : syncView.tone === 'pending' ? 'info' : 'warning',
+                      )
+                    }
+                    title={syncView.detail}
+                    aria-label={`Cloud sync: ${syncView.label}. ${syncView.detail}`}
+                    className="absolute -bottom-1.5 -right-1.5 flex items-center justify-center p-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
+                    id="header-sync-indicator"
+                  >
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full border-2 border-[var(--surface)] ${syncView.dotClass} motion-reduce:animate-none`}
+                      aria-hidden
+                    />
+                  </button>
+                </div>
+              </div>
               <button
-                type="button"
-                onClick={() =>
-                  showToast(
-                    syncView.detail,
-                    syncView.tone === 'synced' ? 'success' : syncView.tone === 'pending' ? 'info' : 'warning',
-                  )
-                }
-                title={syncView.detail}
-                aria-label={`Cloud sync: ${syncView.label}. ${syncView.detail}`}
-                className="absolute -bottom-1.5 -right-1.5 flex items-center justify-center p-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
-                id="header-sync-indicator"
+                className="settings-trigger"
+                title="Settings"
+                aria-label="Settings"
+                onClick={() => setIsSettingsOpen(true)}
               >
-                <span
-                  className={`w-2.5 h-2.5 rounded-full border-2 border-[var(--surface)] ${syncView.dotClass} motion-reduce:animate-none`}
-                  aria-hidden
-                />
+                <Settings size={18} />
               </button>
-            </div>
+            </header>
+            {isUnlocked && (
+              <Navigation
+                active={activeTab}
+                navigate={setActiveTab}
+                compact={isNavCollapsed}
+                toggle={() => setIsNavCollapsed((v) => !v)}
+              />
+            )}
           </div>
-        </header>
 
-        {/* Profile Modal */}
-        {isProfileOpen && (
-          <div
-            className="fixed inset-0 bg-[var(--ink)]/40 backdrop-blur-[2px] flex items-center justify-center z-50 p-4"
-            onClick={() => setIsProfileOpen(false)}
-          >
-            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm">
-              <ProfileSection
+          {/* Profile Modal */}
+          {isProfileOpen && (
+            <div
+              className="fixed inset-0 bg-[var(--ink)]/40 backdrop-blur-[2px] flex items-center justify-center z-50 p-4"
+              onClick={() => setIsProfileOpen(false)}
+            >
+              <div
+                ref={profileRef}
+                role="dialog"
+                aria-label="Profile"
+                aria-modal="true"
+                onClick={(e) => e.stopPropagation()}
+                className="profile-dialog"
+              >
+                <ProfileSection
+                  state={{ ...state, userProfile: { ...state.userProfile, email: userEmail } }}
+                  updateState={updateState}
+                  onOpenSettings={() => {
+                    setIsProfileOpen(false);
+                    setIsSettingsOpen(true);
+                  }}
+                  onLogout={() => {
+                    performLogout();
+                    setIsProfileOpen(false);
+                  }}
+                  onClose={() => setIsProfileOpen(false)}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ======================= RE-LOCK SCREEN INTERACTION ======================= */}
+          {!isUnlocked && (
+            <EmailLogin
+              onUnlocked={async (email, token, rememberMe, deviceToken, googleProfile) => {
+                if (googleProfile?.name || googleProfile?.picture) {
+                  pendingGoogleProfile.current = googleProfile;
+                }
+                authSession.setToken(token);
+                authSession.setEmail(email);
+                localStorage.setItem('auth_user_email', email);
+                localStorage.setItem('auth_session_token', token);
+                if (rememberMe && deviceToken) {
+                  localStorage.setItem('auth_device_token', deviceToken);
+                  authSession.setDeviceToken(deviceToken);
+                }
+                setUserEmail(email);
+                // FAST PAINT: unlock right away from the local mirror, then let
+                // the cloud sync land in the background (same pattern as the
+                // mount boot gate). Local edits survive via mergeCloudIntoLocal.
+                const localState = migrateStateCards(loadStateFromStorage(DEFAULT_APP_STATE, email));
+                if (localState.transactions.length > 0 || (localState.cashAccounts || []).length > 0) {
+                  setState(localState);
+                }
+                setIsUnlocked(true);
+                setActiveTab('dashboard');
+                const generation = ++ledgerGeneration.current;
+                hydrationInFlight.current = true;
+                hydrationInFlight.edited = false;
+                void (async () => {
+                  try {
+                    await ensureSupabaseConfigFromBackend();
+                    const result = await syncStateFromSupabase(email);
+                    if (generation !== ledgerGeneration.current) return;
+                    if (result.success && result.state) {
+                      const cloudState = migrateStateCards(result.state);
+                      const userEditedDuringHydration = hydrationInFlight.edited;
+                      hydrationInFlight.current = false;
+                      const tombstones = getTombstonedIds(email);
+                      setState((prev) => {
+                        const hasLocalEdits =
+                          prev.transactions.length > 0 ||
+                          prev.cards.length > 0 ||
+                          prev.cashAccounts.length > 0 ||
+                          prev.debts.length > 0;
+                        const localAheadOfCloud = userEditedDuringHydration || isStateDirty(email);
+                        return hasLocalEdits && localAheadOfCloud
+                          ? mergeCloudIntoLocal(cloudState, prev, tombstones)
+                          : cloudState;
+                      });
+                    }
+                    const backendSubs = await refreshSubscriptionsFromBackend(email, token);
+                    if (generation !== ledgerGeneration.current) return;
+                    if (backendSubs && backendSubs.length > 0) {
+                      setState((prev) => ({
+                        ...prev,
+                        subscriptions: mergeSubscriptionsList(prev.subscriptions, backendSubs),
+                      }));
+                    }
+                  } catch (err) {
+                    hydrationInFlight.current = false;
+                    logger.warn('Fatal error syncing from database, continuing offline...', err);
+                  }
+                })();
+                // App-lock is intentionally NOT gated here: after a fresh password
+                // login the user goes straight into the app. The lock screen is
+                // shown only on reload/app-reopen (see verifyDevice mount gate) or
+                // after the configured idle auto-lock timeout (see useIdleAutoLock).
+                // Remember this device for future app-lock skips
+                if (rememberMe) {
+                  try {
+                    await issueTrustedDevice(email);
+                  } catch (err) {
+                    logger.warn('Could not issue trusted-device cookie:', err);
+                  }
+                }
+              }}
+            />
+          )}
+
+          {/* 2. MAIN VIEWPORT AREA */}
+          <main className="workspace-main" inert={!isUnlocked}>
+            {/* =================== WEB CONTENT CANVAS =================== */}
+            <section className="space-y-6 w-full animate-fade-in" id="central-web-canvas">
+              {/* Header block for current active tab */}
+              {activeTab !== 'dashboard' && (
+                <div className="page-title" key={`title-${activeTab}`} id="tab-header-block">
+                  <div className="min-w-0 pr-3 space-y-1">
+                    <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[var(--ink)] capitalize leading-none">
+                      {activeTab === 'accounts'
+                        ? 'Wallets'
+                        : activeTab === 'inflow_outflow'
+                          ? 'Transactions'
+                          : activeTab === 'budgets'
+                            ? 'Budgets'
+                            : activeTab === 'goals'
+                              ? 'Savings goals'
+                              : activeTab === 'debts'
+                                ? 'Debts'
+                                : activeTab === 'loans'
+                                  ? 'Loans given'
+                                  : 'Reports'}
+                    </h1>
+                  </div>
+                </div>
+              )}
+
+              {/* Supabase Error Diagnostics Banner */}
+              {realtimeSyncStatus === 'error' && (
+                <div
+                  className="bg-red-950/20 border border-red-900/60 p-5 rounded-[24px] space-y-3 shadow-lg animate-fade-in"
+                  id="supabase-sync-error-diagnostic-panel"
+                >
+                  <div className="flex gap-2 items-center text-red-500 font-bold text-xs">
+                    <CloudOff size={15} className="shrink-0" />
+                    <span>REAL-TIME CLOUD SYNC ERROR DETECTED</span>
+                  </div>
+                  <p className="text-[11px] text-[var(--ink-2)] leading-relaxed">
+                    Your local ledger tracks couldn't synchronize instantly to Supabase. This is why some newly created
+                    Cash Wallets or cards/transactions might not appear in your database table.
+                  </p>
+                  <div className="bg-[var(--surface-2)] p-3 rounded-xl border border-[var(--line)] space-y-1 mono text-[10px]">
+                    <span className="text-[var(--ink-2)] font-bold block uppercase">Rejected Code:</span>
+                    <span className="text-red-400 font-semibold block break-words">
+                      {realtimeSyncError || 'Supabase Connection Rejected.'}
+                    </span>
+                  </div>
+                  <div className="pt-1.5 space-y-2">
+                    <span className="eyebrow block">3-Step Diagnostics & Resolution Guide:</span>
+                    <ol className="list-decimal list-inside text-[10px] text-[var(--ink-2)] space-y-1 leading-normal">
+                      <li>
+                        Press <strong>Settings</strong> and confirm that your saved{' '}
+                        <strong>Supabase Secret Anon Key</strong> corresponds to your project credentials securely.
+                      </li>
+                      <li>
+                        Make sure the <code className="text-teal-400 font-mono">ledger_states</code> core table exists
+                        in your database table schemas.
+                      </li>
+                      <li>
+                        Copy and run the 1-click database generation SQL script directly inside your{' '}
+                        <strong>Supabase SQL Editor</strong> (under Settings).
+                      </li>
+                    </ol>
+                  </div>
+                </div>
+              )}
+
+              {/* Active Canvas Body */}
+              <div key={activeTab} className="page-body" data-view={activeTab}>
+                {/* =================== CASE: TAB: DASHBOARD =================== */}
+                {activeTab === 'dashboard' && (
+                  <LazyTab>
+                    <Dashboard
+                      state={state}
+                      userEmail={userEmail}
+                      aggregateActiveWealth={aggregateActiveWealth}
+                      totalCashAmount={totalCashAmount}
+                      totalDebitCardsAmount={totalDebitCardsAmount}
+                      totalCreditCardsAmount={totalCreditCardsAmount}
+                      totalDebtsAmount={totalDebtsAmount}
+                      totalLoansGiven={totalLoansGiven}
+                      currentMonthLabel={currentMonthLabel}
+                      currentMonthInflow={currentMonthInflow}
+                      currentMonthOutflow={currentMonthOutflow}
+                      setActiveTab={setActiveTab}
+                      onTransfer={showTransfer}
+                      setEditingTransactionId={setEditingTransactionId}
+                      onNotificationClick={() => setIsNotifOpen(true)}
+                      onAddIncome={handleAddIncome}
+                      onAddExpense={handleAddExpense}
+                    />
+                  </LazyTab>
+                )}
+
+                {/* =================== CASE: TAB: BUDGETS =================== */}
+                {activeTab === 'budgets' && (
+                  <LazyTab>
+                    <BudgetsSection
+                      budgets={computedBudgets}
+                      currency={state.currency}
+                      onUpdateBudgetLimit={handleUpdateBudgetLimit}
+                      onAddBudget={handleAddBudget}
+                      onRemoveBudget={handleRemoveBudget}
+                      onClearAllBudgets={handleClearAllBudgets}
+                    />
+                  </LazyTab>
+                )}
+
+                {/* =================== CASE: TAB: GOALS =================== */}
+                {activeTab === 'goals' && (
+                  <LazyTab>
+                    <GoalsSection
+                      goals={state.savingsGoals || []}
+                      currency={state.currency}
+                      cashAccounts={state.cashAccounts}
+                      onAddGoal={handleAddGoal}
+                      onModifyGoalFunds={handleModifyGoalFunds}
+                      onRemoveGoal={handleRemoveGoal}
+                      onClearAllGoals={handleClearAllGoals}
+                    />
+                  </LazyTab>
+                )}
+
+                {/* =================== CASE: TAB: ACCOUNTS =================== */}
+                {activeTab === 'accounts' && (
+                  <LazyTab>
+                    <div className="space-y-6">
+                      <CashCardManagement
+                        action={walletAction}
+                        clearAction={setWalletAction}
+                        cashAccounts={state.cashAccounts}
+                        cards={state.cards}
+                        onAddCashAccount={handleAddCashAccount}
+                        onEditCashAccount={handleEditCashAccount}
+                        onAddCard={handleAddCard}
+                        onDeleteCard={handleDeleteCard}
+                        onDeleteCashAccount={handleDeleteCashAccount}
+                        currency={state.currency}
+                        onUpdateCard={handleUpdateCard}
+                        onApplyCardCharge={handleApplyCardCharge}
+                        onDeleteCardCharge={handleDeleteCardCharge}
+                      />
+                      <TransferFunds
+                        cashAccounts={state.cashAccounts}
+                        cards={state.cards}
+                        currency={state.currency}
+                        onTransferFunds={handleTransferFunds}
+                      />
+                    </div>
+                  </LazyTab>
+                )}
+
+                {/* =================== CASE: TAB: INFLOWS_OUTFLOWS =================== */}
+                {activeTab === 'inflow_outflow' && (
+                  <LazyTab>
+                    <div className="entry-workspace">
+                      <div className="col-span-1 lg:col-span-5 xl:col-span-4 w-full">
+                        <InflowsOutflows
+                          cashAccounts={state.cashAccounts}
+                          cards={state.cards}
+                          onAddIncome={handleAddIncome}
+                          onAddExpense={handleAddExpense}
+                          currency={state.currency}
+                        />
+                      </div>
+                      <div className="col-span-1 lg:col-span-7 xl:col-span-8 w-full">
+                        <SubscriptionManagement
+                          subscriptions={state.subscriptions || []}
+                          cashAccounts={state.cashAccounts}
+                          cards={state.cards}
+                          currency={state.currency}
+                          onAddSubscription={handleAddSubscription}
+                          onDeleteSubscription={handleDeleteSubscription}
+                          onToggleSubscriptionStatus={handleToggleSubscriptionStatus}
+                          onPaySubscription={handlePaySubscription}
+                        />
+                      </div>
+                    </div>
+                  </LazyTab>
+                )}
+
+                {/* =================== CASE: TAB: DEBTS =================== */}
+                {activeTab === 'debts' && (
+                  <LazyTab>
+                    <div className="space-y-6">
+                      <DebtTracker
+                        debts={state.debts}
+                        cashAccounts={state.cashAccounts}
+                        cards={state.cards}
+                        onAddDebt={handleAddDebt}
+                        onIncreaseDebt={handleIncreaseDebt}
+                        onMakeDebtPayment={handleMakeDebtPayment}
+                        onDeleteDebt={handleDeleteDebt}
+                        currency={state.currency}
+                      />
+                      <CreditCardManagement
+                        creditCards={state.cards.filter((c) => c.cardType === 'Credit')}
+                        cashAccounts={state.cashAccounts}
+                        cards={state.cards}
+                        currency={state.currency}
+                        transactions={state.transactions}
+                        creditCardPurchases={state.creditCardPurchases}
+                        creditCardInstallments={state.creditCardInstallments}
+                        creditCardInstallmentPayments={state.creditCardInstallmentPayments}
+                        onPayCard={handlePayCreditCard}
+                        onAddPurchase={handleAddCreditCardPurchase}
+                        onUpdateCard={handleUpdateCard}
+                        onCreateInstallmentPlan={handleCreateInstallmentPlan}
+                        onPayInstallmentPayment={handlePayInstallmentPayment}
+                      />
+                    </div>
+                  </LazyTab>
+                )}
+
+                {/* =================== CASE: TAB: LOANS =================== */}
+                {activeTab === 'loans' && (
+                  <LazyTab>
+                    <div className="space-y-6">
+                      <LoansTracker
+                        loans={state.loansGiven || []}
+                        cashAccounts={state.cashAccounts}
+                        cards={state.cards}
+                        onAddLoan={handleAddLoan}
+                        onAddSettlement={handleMakeLoanSettlement}
+                        onDeleteLoan={handleDeleteLoan}
+                        onIncreaseLoan={handleIncreaseLoan}
+                        currency={state.currency}
+                      />
+                    </div>
+                  </LazyTab>
+                )}
+
+                {/* =================== CASE: TAB: REPORTS =================== */}
+                {activeTab === 'reports' && (
+                  <LazyTab>
+                    <ReportsCentre
+                      transactions={state.transactions}
+                      incomes={state.incomes}
+                      expenses={state.expenses}
+                      debts={state.debts}
+                      loansGiven={state.loansGiven || []}
+                      currency={state.currency}
+                      cashAccounts={state.cashAccounts}
+                      cards={state.cards}
+                      onSelectTransaction={(id) => setEditingTransactionId(id)}
+                      subscriptions={state.subscriptions || []}
+                      onToggleSubscriptionStatus={handleToggleSubscriptionStatus}
+                      onPaySubscription={handlePaySubscription}
+                    />
+                  </LazyTab>
+                )}
+              </div>
+
+              {isMobileNavOpen && (
+                <WorkspaceMenu
+                  active={activeTab}
+                  navigate={setActiveTab}
+                  close={() => setIsMobileNavOpen(false)}
+                  settings={() => setIsSettingsOpen(true)}
+                  profile={() => setIsProfileOpen(true)}
+                  alerts={() => setIsNotifOpen(true)}
+                  logout={performLogout}
+                >
+                  {/* Compact Interactive Quick Statistics */}
+                  <div className="p-4 bg-[var(--surface-2)] border border-[var(--line)] rounded-2xl flex justify-around items-center gap-3">
+                    <div className="text-center">
+                      <span className="eyebrow block mb-0.5">Net Worth</span>
+                      <span
+                        className={`text-xs font-mono font-bold leading-none ${aggregateActiveWealth < 0 ? 'text-[var(--danger)]' : 'text-[var(--ink)]'}`}
+                      >
+                        {formatMoney(state.currency, aggregateActiveWealth, { maxFractionDigits: 0 })}
+                      </span>
+                    </div>
+                    <div className="w-px h-6 bg-[var(--line)]" />
+                    <div className="text-center">
+                      <span className="eyebrow block mb-0.5">Cashflow</span>
+                      <span
+                        className={`text-xs mono font-bold leading-none ${currentMonthInflow - currentMonthOutflow >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--danger)]'}`}
+                      >
+                        {formatMoney(state.currency, currentMonthInflow - currentMonthOutflow, {
+                          maxFractionDigits: 0,
+                        })}
+                      </span>
+                    </div>
+                    <div className="w-px h-6 bg-[var(--line)]" />
+                    <div className="text-center">
+                      <span className="eyebrow block mb-0.5">Savings Rate</span>
+                      <span className="text-xs font-semibold mono text-[var(--ink)] leading-none">
+                        {currentMonthInflow > 0
+                          ? Math.round(((currentMonthInflow - currentMonthOutflow) / currentMonthInflow) * 100)
+                          : 0}
+                        %
+                      </span>
+                    </div>
+                  </div>
+                </WorkspaceMenu>
+              )}
+              {/* Notification sheet slideover drawer */}
+              <NotificationDrawer
+                notifications={state.notifications}
+                onMarkRead={handleMarkNotificationRead}
+                onClear={handleClearNotification}
+                onClearAll={handleClearAllNotifications}
+                isOpen={isNotifOpen}
+                onClose={() => setIsNotifOpen(false)}
+              />
+
+              {/* System Settings overlay modal */}
+              <SettingsModal
+                onLedgerWiped={(empty) => {
+                  ledgerGeneration.current++;
+                  hydrationInFlight.current = false;
+                  setState(empty);
+                }}
                 state={state}
+                userEmail={userEmail}
                 updateState={updateState}
-                onOpenSettings={() => {
-                  setIsProfileOpen(false);
-                  setIsSettingsOpen(true);
+                exportStateAsJSON={exportStateAsJSON}
+                handleJSONRestore={handleJSONRestore}
+                isOpen={isSettingsOpen}
+                onClose={() => {
+                  setIsSettingsOpen(false);
+                  // Pick up app-lock changes (PIN, always-lock, idle timeout)
+                  // without needing a reload.
+                  if (userEmail) {
+                    void getAppLockStatus(userEmail).then((s) => {
+                      if (s) setAppLockStatus(s);
+                    });
+                  }
                 }}
                 onLogout={() => {
                   performLogout();
-                  setIsProfileOpen(false);
+                  setIsSettingsOpen(false);
                 }}
-                onClose={() => setIsProfileOpen(false)}
               />
-            </div>
-          </div>
-        )}
+            </section>
+          </main>
 
-        {/* ======================= RE-LOCK SCREEN INTERACTION ======================= */}
-        {!isUnlocked && (
-          <EmailLogin
-            onUnlocked={async (email, token, rememberMe, deviceToken, googleProfile) => {
-              if (googleProfile?.name || googleProfile?.picture) {
-                pendingGoogleProfile.current = googleProfile;
-              }
-              authSession.setToken(token);
-              authSession.setEmail(email);
-              localStorage.setItem('auth_user_email', email);
-              localStorage.setItem('auth_session_token', token);
-              if (rememberMe && deviceToken) {
-                localStorage.setItem('auth_device_token', deviceToken);
-                authSession.setDeviceToken(deviceToken);
-              }
-              setUserEmail(email);
-              // FAST PAINT: unlock right away from the local mirror, then let
-              // the cloud sync land in the background (same pattern as the
-              // mount boot gate). Local edits survive via mergeCloudIntoLocal.
-              const localState = migrateStateCards(loadStateFromStorage(DEFAULT_APP_STATE, email));
-              if (localState.transactions.length > 0 || (localState.cashAccounts || []).length > 0) {
-                setState(localState);
-              }
-              setIsUnlocked(true);
-              setActiveTab('dashboard');
-              hydrationInFlight.current = true;
-              hydrationInFlight.edited = false;
-              void (async () => {
-                try {
-                  await ensureSupabaseConfigFromBackend();
-                  const result = await syncStateFromSupabase(email);
-                  if (result.success && result.state) {
-                    const cloudState = migrateStateCards(result.state);
-                    const userEditedDuringHydration = hydrationInFlight.edited;
-                    hydrationInFlight.current = false;
-                    const tombstones = getTombstonedIds(email);
-                    setState((prev) => {
-                      const hasLocalEdits =
-                        prev.transactions.length > 0 ||
-                        prev.cards.length > 0 ||
-                        prev.cashAccounts.length > 0 ||
-                        prev.debts.length > 0;
-                      const localAheadOfCloud = userEditedDuringHydration || isStateDirty(email);
-                      return hasLocalEdits && localAheadOfCloud
-                        ? mergeCloudIntoLocal(cloudState, prev, tombstones)
-                        : cloudState;
-                    });
-                  }
-                  const backendSubs = await refreshSubscriptionsFromBackend(email, token);
-                  if (backendSubs && backendSubs.length > 0) {
-                    setState((prev) => ({
-                      ...prev,
-                      subscriptions: mergeSubscriptionsList(prev.subscriptions, backendSubs),
-                    }));
-                  }
-                } catch (err) {
-                  hydrationInFlight.current = false;
-                  logger.warn('Fatal error syncing from database, continuing offline...', err);
-                }
-              })();
-              // App-lock is intentionally NOT gated here: after a fresh password
-              // login the user goes straight into the app. The lock screen is
-              // shown only on reload/app-reopen (see verifyDevice mount gate) or
-              // after the configured idle auto-lock timeout (see useIdleAutoLock).
-              // Remember this device for future app-lock skips
-              if (rememberMe) {
-                try {
-                  await issueTrustedDevice(email);
-                } catch (err) {
-                  logger.warn('Could not issue trusted-device cookie:', err);
-                }
+          {editingTransactionId && state.transactions.some((t) => t.id === editingTransactionId) && (
+            <TransactionEditModal
+              transaction={state.transactions.find((t) => t.id === editingTransactionId)!}
+              cashAccounts={state.cashAccounts}
+              cards={state.cards}
+              onClose={() => setEditingTransactionId(null)}
+              onDelete={handleDeleteTransaction}
+              onSave={handleEditTransaction}
+              currency={state.currency}
+            />
+          )}
+
+          {/* Global Command Palette System */}
+          <CommandPalette
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            onSelectAction={(actionId) => {
+              if (actionId === 'add-expense' || actionId === 'add-income') {
+                setQuickEntry(actionId === 'add-expense' ? 'expense' : 'income');
+              } else if (actionId === 'transfer-funds') {
+                showTransfer();
+              } else if (actionId === 'add-card') {
+                setWalletAction('card');
+                setActiveTab('accounts');
+              } else if (actionId === 'nav-dashboard') {
+                setActiveTab('dashboard');
+              } else if (actionId === 'nav-transactions') {
+                setActiveTab('reports');
+              } else if (actionId === 'nav-budgets') {
+                setActiveTab('budgets');
+              } else if (actionId === 'nav-reports') {
+                setActiveTab('reports');
               }
             }}
           />
-        )}
 
-        {/* 2. MAIN VIEWPORT AREA */}
-        <main
-          className="flex-1 w-full max-w-[1500px] mx-auto p-4 md:p-8 space-y-6 relative pb-28 lg:pb-12 text-left"
-          inert={!isUnlocked}
-        >
-          {/* =================== WEB CONTENT CANVAS =================== */}
-          <section className="space-y-6 w-full animate-fade-in" id="central-web-canvas">
-            {/* Header block for current active tab */}
-            {activeTab !== 'dashboard' && (
-              <div className="card flex justify-between items-center p-6" id="tab-header-block">
-                <div className="min-w-0 pr-3 space-y-1">
-                  <span className="eyebrow">
-                    {activeTab === 'accounts'
-                      ? 'Wallets Core'
-                      : activeTab === 'inflow_outflow'
-                        ? 'Ledger Action'
-                        : activeTab === 'budgets'
-                          ? 'Limit Envelopes'
-                          : activeTab === 'goals'
-                            ? 'Aspirations & Vaults'
-                            : activeTab === 'debts'
-                              ? 'Track Liabilities'
-                              : activeTab === 'loans'
-                                ? 'Vault Asset Ledger'
-                                : 'Diagnostics Reports'}
-                  </span>
-                  <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[var(--ink)] capitalize leading-none">
-                    {activeTab === 'accounts'
-                      ? 'Wallets'
-                      : activeTab === 'inflow_outflow'
-                        ? 'Register & Recurring'
-                        : activeTab === 'budgets'
-                          ? 'Smart Budgets'
-                          : activeTab === 'goals'
-                            ? 'Savings Jars'
-                            : activeTab === 'debts'
-                              ? 'Liabilities'
-                              : activeTab === 'loans'
-                                ? 'Loans Given'
-                                : 'Reports'}
-                  </h1>
-                  {activeTab === 'loans' && (
-                    <p className="text-xs text-[var(--ink-2)] mt-1.5 leading-relaxed max-w-xl hidden md:block">
-                      Register and monitor personal funds lent to others. Record individual settle records, and
-                      automatically back credit balances back into your ledger account suites.
-                    </p>
-                  )}
-                </div>
-
-                {/* Notifications trigger bell */}
-                <button
-                  onClick={() => setIsNotifOpen(true)}
-                  className="p-3 sm:p-3 bg-[var(--surface-2)] border border-[var(--line)] rounded-full text-[var(--ink-2)] hover:text-[var(--ink)] hover:border-[var(--line-strong)] relative cursor-pointer shadow-sm transition-all flex items-center justify-center shrink-0"
-                >
-                  <Bell size={15} />
-                  {state.notifications.filter((n) => !n.read).length > 0 && (
-                    <span className="absolute top-0 right-0 w-2 h-2 bg-emerald-500 border-2 border-[var(--surface)] rounded-full animate-pulse" />
-                  )}
-                </button>
-              </div>
-            )}
-
-            {/* Supabase Error Diagnostics Banner */}
-            {realtimeSyncStatus === 'error' && (
-              <div
-                className="bg-red-950/20 border border-red-900/60 p-5 rounded-[24px] space-y-3 shadow-lg animate-fade-in"
-                id="supabase-sync-error-diagnostic-panel"
-              >
-                <div className="flex gap-2 items-center text-red-500 font-bold text-xs">
-                  <CloudOff size={15} className="shrink-0" />
-                  <span>REAL-TIME CLOUD SYNC ERROR DETECTED</span>
-                </div>
-                <p className="text-[11px] text-[var(--ink-2)] leading-relaxed">
-                  Your local ledger tracks couldn't synchronize instantly to Supabase. This is why some newly created
-                  Cash Wallets or cards/transactions might not appear in your database table.
-                </p>
-                <div className="bg-[var(--surface-2)] p-3 rounded-xl border border-[var(--line)] space-y-1 mono text-[10px]">
-                  <span className="text-[var(--ink-2)] font-bold block uppercase">Rejected Code:</span>
-                  <span className="text-red-400 font-semibold block break-words">
-                    {realtimeSyncError || 'Supabase Connection Rejected.'}
-                  </span>
-                </div>
-                <div className="pt-1.5 space-y-2">
-                  <span className="eyebrow block">3-Step Diagnostics & Resolution Guide:</span>
-                  <ol className="list-decimal list-inside text-[10px] text-[var(--ink-2)] space-y-1 leading-normal">
-                    <li>
-                      Press <strong>Settings</strong> and confirm that your saved{' '}
-                      <strong>Supabase Secret Anon Key</strong> corresponds to your project credentials securely.
-                    </li>
-                    <li>
-                      Make sure the <code className="text-teal-400 font-mono">ledger_states</code> core table exists in
-                      your database table schemas.
-                    </li>
-                    <li>
-                      Copy and run the 1-click database generation SQL script directly inside your{' '}
-                      <strong>Supabase SQL Editor</strong> (under Settings).
-                    </li>
-                  </ol>
-                </div>
-              </div>
-            )}
-
-            {/* Active Canvas Body */}
-            <div className="space-y-6 pb-24 lg:pb-0">
-              {/* =================== CASE: TAB: DASHBOARD =================== */}
-              {activeTab === 'dashboard' && (
-                <LazyTab>
-                  <Dashboard
-                    state={state}
-                    userEmail={userEmail}
-                    aggregateActiveWealth={aggregateActiveWealth}
-                    totalCashAmount={totalCashAmount}
-                    totalDebitCardsAmount={totalDebitCardsAmount}
-                    totalCreditCardsAmount={totalCreditCardsAmount}
-                    totalDebtsAmount={totalDebtsAmount}
-                    totalLoansGiven={totalLoansGiven}
-                    currentMonthLabel={currentMonthLabel}
-                    currentMonthInflow={currentMonthInflow}
-                    currentMonthOutflow={currentMonthOutflow}
-                    setActiveTab={setActiveTab}
-                    setEditingTransactionId={setEditingTransactionId}
-                    onNotificationClick={() => setIsNotifOpen(true)}
-                    onAddIncome={handleAddIncome}
-                    onAddExpense={handleAddExpense}
-                  />
-                </LazyTab>
-              )}
-
-              {/* =================== CASE: TAB: BUDGETS =================== */}
-              {activeTab === 'budgets' && (
-                <LazyTab>
-                  <BudgetsSection
-                    budgets={computedBudgets}
-                    currency={state.currency}
-                    onUpdateBudgetLimit={handleUpdateBudgetLimit}
-                    onAddBudget={handleAddBudget}
-                    onRemoveBudget={handleRemoveBudget}
-                    onClearAllBudgets={handleClearAllBudgets}
-                  />
-                </LazyTab>
-              )}
-
-              {/* =================== CASE: TAB: GOALS =================== */}
-              {activeTab === 'goals' && (
-                <LazyTab>
-                  <GoalsSection
-                    goals={state.savingsGoals || []}
-                    currency={state.currency}
-                    cashAccounts={state.cashAccounts}
-                    onAddGoal={handleAddGoal}
-                    onModifyGoalFunds={handleModifyGoalFunds}
-                    onRemoveGoal={handleRemoveGoal}
-                    onClearAllGoals={handleClearAllGoals}
-                  />
-                </LazyTab>
-              )}
-
-              {/* =================== CASE: TAB: ACCOUNTS =================== */}
-              {activeTab === 'accounts' && (
-                <LazyTab>
-                  <div className="space-y-6">
-                    <CashCardManagement
-                      cashAccounts={state.cashAccounts}
-                      cards={state.cards}
-                      onAddCashAccount={handleAddCashAccount}
-                      onEditCashAccount={handleEditCashAccount}
-                      onAddCard={handleAddCard}
-                      onDeleteCard={handleDeleteCard}
-                      onDeleteCashAccount={handleDeleteCashAccount}
-                      currency={state.currency}
-                      onUpdateCard={handleUpdateCard}
-                      onApplyCardCharge={handleApplyCardCharge}
-                      onDeleteCardCharge={handleDeleteCardCharge}
-                    />
-                    <TransferFunds
-                      cashAccounts={state.cashAccounts}
-                      cards={state.cards}
-                      currency={state.currency}
-                      onTransferFunds={handleTransferFunds}
-                    />
-                  </div>
-                </LazyTab>
-              )}
-
-              {/* =================== CASE: TAB: INFLOWS_OUTFLOWS =================== */}
-              {activeTab === 'inflow_outflow' && (
-                <LazyTab>
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                    <div className="col-span-1 lg:col-span-5 xl:col-span-4 w-full">
-                      <InflowsOutflows
-                        cashAccounts={state.cashAccounts}
-                        cards={state.cards}
-                        onAddIncome={handleAddIncome}
-                        onAddExpense={handleAddExpense}
-                        currency={state.currency}
-                      />
-                    </div>
-                    <div className="col-span-1 lg:col-span-7 xl:col-span-8 w-full">
-                      <SubscriptionManagement
-                        subscriptions={state.subscriptions || []}
-                        cashAccounts={state.cashAccounts}
-                        cards={state.cards}
-                        currency={state.currency}
-                        onAddSubscription={handleAddSubscription}
-                        onDeleteSubscription={handleDeleteSubscription}
-                        onToggleSubscriptionStatus={handleToggleSubscriptionStatus}
-                        onPaySubscription={handlePaySubscription}
-                      />
-                    </div>
-                  </div>
-                </LazyTab>
-              )}
-
-              {/* =================== CASE: TAB: DEBTS =================== */}
-              {activeTab === 'debts' && (
-                <LazyTab>
-                  <div className="space-y-6">
-                    <DebtTracker
-                      debts={state.debts}
-                      cashAccounts={state.cashAccounts}
-                      cards={state.cards}
-                      onAddDebt={handleAddDebt}
-                      onIncreaseDebt={handleIncreaseDebt}
-                      onMakeDebtPayment={handleMakeDebtPayment}
-                      onDeleteDebt={handleDeleteDebt}
-                      currency={state.currency}
-                    />
-                    <CreditCardManagement
-                      creditCards={state.cards.filter((c) => c.cardType === 'Credit')}
-                      cashAccounts={state.cashAccounts}
-                      cards={state.cards}
-                      currency={state.currency}
-                      transactions={state.transactions}
-                      creditCardPurchases={state.creditCardPurchases}
-                      creditCardInstallments={state.creditCardInstallments}
-                      creditCardInstallmentPayments={state.creditCardInstallmentPayments}
-                      onPayCard={handlePayCreditCard}
-                      onAddPurchase={handleAddCreditCardPurchase}
-                      onUpdateCard={handleUpdateCard}
-                      onCreateInstallmentPlan={handleCreateInstallmentPlan}
-                      onPayInstallmentPayment={handlePayInstallmentPayment}
-                    />
-                  </div>
-                </LazyTab>
-              )}
-
-              {/* =================== CASE: TAB: LOANS =================== */}
-              {activeTab === 'loans' && (
-                <LazyTab>
-                  <div className="space-y-6">
-                    <LoansTracker
-                      loans={state.loansGiven || []}
-                      cashAccounts={state.cashAccounts}
-                      cards={state.cards}
-                      onAddLoan={handleAddLoan}
-                      onAddSettlement={handleMakeLoanSettlement}
-                      onDeleteLoan={handleDeleteLoan}
-                      onIncreaseLoan={handleIncreaseLoan}
-                      currency={state.currency}
-                    />
-                  </div>
-                </LazyTab>
-              )}
-
-              {/* =================== CASE: TAB: REPORTS =================== */}
-              {activeTab === 'reports' && (
-                <LazyTab>
-                  <ReportsCentre
-                    transactions={state.transactions}
-                    incomes={state.incomes}
-                    expenses={state.expenses}
-                    debts={state.debts}
-                    loansGiven={state.loansGiven || []}
-                    currency={state.currency}
-                    cashAccounts={state.cashAccounts}
-                    cards={state.cards}
-                    onSelectTransaction={(id) => setEditingTransactionId(id)}
-                    subscriptions={state.subscriptions || []}
-                    onToggleSubscriptionStatus={handleToggleSubscriptionStatus}
-                    onPaySubscription={handlePaySubscription}
-                  />
-                </LazyTab>
-              )}
-            </div>
-
-            {/* =================== MOBILE CORE SLIDE-UP HUB DRAWER =================== */}
-            {isMobileNavOpen && (
-              <div
-                id="mobile-core-nav-drawer"
-                className="fixed inset-0 bg-black/60 dark:bg-[#020205]/90 backdrop-blur-sm z-50 flex flex-col justify-end transition-all duration-350 lg:hidden"
-              >
-                {/* Backdrop Dismiss Trigger */}
-                <div className="absolute inset-0 cursor-pointer" onClick={() => setIsMobileNavOpen(false)} />
-
-                <div className="bg-[var(--surface)] border-t border-[var(--line)] rounded-t-[32px] max-h-[85%] flex flex-col overflow-hidden shadow-2xl relative z-10 w-full animate-fade-in-up">
-                  {/* Slide Indicator Accent */}
-                  <div
-                    className="w-12 h-1 bg-[var(--line-strong)] rounded-full mx-auto my-3.5 shrink-0 cursor-pointer"
-                    onClick={() => setIsMobileNavOpen(false)}
-                  />
-
-                  {/* Header Title Information */}
-                  <div className="px-6 pb-4 border-b border-[var(--line)] flex justify-between items-center shrink-0">
-                    <div>
-                      <span className="eyebrow block mb-0.5">Explore Capabilities</span>
-                      <h4 className="text-sm font-extrabold text-[var(--ink)]">Command Hub Menu</h4>
-                    </div>
-                    <button
-                      onClick={() => setIsMobileNavOpen(false)}
-                      className="px-3 py-1.5 rounded-lg bg-[var(--surface-2)] border border-[var(--line)] text-[10px] font-bold text-[var(--ink-2)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-
-                  {/* Drawer Content Body: Grid & Quick stats */}
-                  <div className="flex-1 overflow-y-auto p-5 space-y-5 select-none" style={{ scrollbarWidth: 'thin' }}>
-                    {/* Compact Interactive Quick Statistics */}
-                    <div className="p-4 bg-[var(--surface-2)] border border-[var(--line)] rounded-2xl flex justify-around items-center gap-3">
-                      <div className="text-center">
-                        <span className="eyebrow block mb-0.5">Net Worth</span>
-                        <span
-                          className={`text-xs font-mono font-bold leading-none ${aggregateActiveWealth < 0 ? 'text-[var(--danger)]' : 'text-[var(--ink)]'}`}
-                        >
-                          {formatMoney(state.currency, aggregateActiveWealth, { maxFractionDigits: 0 })}
-                        </span>
-                      </div>
-                      <div className="w-px h-6 bg-[var(--line)]" />
-                      <div className="text-center">
-                        <span className="eyebrow block mb-0.5">Cashflow</span>
-                        <span
-                          className={`text-xs mono font-bold leading-none ${currentMonthInflow - currentMonthOutflow >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--danger)]'}`}
-                        >
-                          {formatMoney(state.currency, currentMonthInflow - currentMonthOutflow, {
-                            maxFractionDigits: 0,
-                          })}
-                        </span>
-                      </div>
-                      <div className="w-px h-6 bg-[var(--line)]" />
-                      <div className="text-center">
-                        <span className="eyebrow block mb-0.5">Savings Rate</span>
-                        <span className="text-xs font-semibold mono text-[var(--ink)] leading-none">
-                          {currentMonthInflow > 0
-                            ? Math.round(((currentMonthInflow - currentMonthOutflow) / currentMonthInflow) * 100)
-                            : 0}
-                          %
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Navigation list selection */}
-                    <div className="space-y-1.5">
-                      <span className="eyebrow block px-1 mb-2">Features & Views</span>
-
-                      <div className="grid grid-cols-2 gap-2.5">
-                        {[
-                          {
-                            tab: 'dashboard',
-                            icon: <LayoutDashboard size={15} className="text-amber-500" />,
-                            title: 'Dashboard',
-                            desc: 'Main indicators',
-                          },
-                          {
-                            tab: 'accounts',
-                            icon: <Wallet size={15} className="text-blue-500" />,
-                            title: 'Wallets Port',
-                            desc: 'Manage assets',
-                          },
-                          {
-                            tab: 'inflow_outflow',
-                            icon: <Plus size={15} className="text-emerald-500" />,
-                            title: 'Ledger Registry',
-                            desc: 'New entries',
-                          },
-                          {
-                            tab: 'budgets',
-                            icon: <CheckSquare size={15} className="text-purple-500" />,
-                            title: 'Smart Budgets',
-                            desc: 'Expenses envelope',
-                          },
-                          {
-                            tab: 'goals',
-                            icon: <CheckSquare size={15} className="text-rose-500" />,
-                            title: 'Savings Jars',
-                            desc: 'Track progress',
-                          },
-                          {
-                            tab: 'debts',
-                            icon: <CircleDot size={15} className="text-orange-500" />,
-                            title: 'Track Liabilities',
-                            desc: 'Debts timeline',
-                          },
-                          {
-                            tab: 'loans',
-                            icon: <ArrowUpRight size={15} className="text-teal-400" />,
-                            title: 'Track Loans',
-                            desc: 'Lent records',
-                          },
-                          {
-                            tab: 'reports',
-                            icon: <TrendingUp size={15} className="text-indigo-400" />,
-                            title: 'Reports Centre',
-                            desc: 'Trend analyses',
-                          },
-                        ].map((item) => {
-                          const isActive = activeTab === item.tab;
-                          return (
-                            <button
-                              key={item.tab}
-                              onClick={() => {
-                                setActiveTab(item.tab as AppTab);
-                                setIsMobileNavOpen(false);
-                              }}
-                              className={`p-3.5 rounded-2xl flex flex-col items-start gap-1.5 text-left border cursor-pointer transition-all ${
-                                isActive
-                                  ? 'bg-[var(--ink)] border-[var(--ink)] text-[var(--accent-fg)]'
-                                  : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--ink)] hover:border-[var(--line-strong)]'
-                              }`}
-                            >
-                              <div className="flex justify-between items-center w-full">
-                                <span className={isActive ? 'text-[var(--accent-fg)]' : ''}>{item.icon}</span>
-                                {isActive && (
-                                  <span className="w-1.5 h-1.5 bg-[var(--accent-fg)] rounded-full animate-pulse" />
-                                )}
-                              </div>
-                              <div>
-                                <span className="text-[11px] font-bold block">{item.title}</span>
-                                <span
-                                  className={`text-[10px] block ${isActive ? 'text-[var(--accent-fg)]/80 font-medium' : 'text-[var(--ink-2)]'}`}
-                                >
-                                  {item.desc}
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Action controllers & theme preferences */}
-                    <div className="space-y-1.5 pt-1.5 border-t border-[var(--line)]">
-                      <span className="eyebrow block px-1 mb-2">Quick Controls</span>
-
-                      <div className="grid grid-cols-3 gap-2">
-                        {/* Profile settings control */}
-                        <button
-                          onClick={() => {
-                            setIsProfileOpen(true);
-                            setIsMobileNavOpen(false);
-                          }}
-                          className="py-3 px-1.5 bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink)] rounded-[14px] flex flex-col items-center gap-1.5 hover:border-[var(--line-strong)] transition-all cursor-pointer text-center"
-                        >
-                          <User size={14} className="text-indigo-400" />
-                          <span className="text-[9px] font-bold block">My Profile</span>
-                        </button>
-
-                        {/* Database Sync config */}
-                        <button
-                          onClick={() => {
-                            setIsSettingsOpen(true);
-                            setIsMobileNavOpen(false);
-                          }}
-                          className="py-3 px-1.5 bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink)] rounded-[14px] flex flex-col items-center gap-1.5 hover:border-[var(--line-strong)] transition-all cursor-pointer text-center"
-                        >
-                          <Settings size={14} className="text-[var(--ink-2)]" />
-                          <span className="text-[9px] font-bold block">Settings</span>
-                        </button>
-
-                        {/* Notification Alerts Center */}
-                        <button
-                          onClick={() => {
-                            setIsNotifOpen(true);
-                            setIsMobileNavOpen(false);
-                          }}
-                          className="py-3 px-1.5 bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink)] rounded-[14px] flex flex-col items-center gap-1.5 hover:border-[var(--line-strong)] transition-all cursor-pointer text-center relative"
-                        >
-                          <Bell size={14} className="text-amber-400" />
-                          <span className="text-[9px] font-bold block">Alerts</span>
-                          {state.notifications.filter((n) => !n.read).length > 0 && (
-                            <span className="absolute top-2 right-4 w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Device connectivity diagnostics tracker */}
-                    <div className="pt-2 px-2 text-center">
-                      <span className="eyebrow block">Secure device protocol active — owner mirror in sync</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Notification sheet slideover drawer */}
-            <NotificationDrawer
-              notifications={state.notifications}
-              onMarkRead={handleMarkNotificationRead}
-              onClear={handleClearNotification}
-              onClearAll={handleClearAllNotifications}
-              isOpen={isNotifOpen}
-              onClose={() => setIsNotifOpen(false)}
-            />
-
-            {/* System Settings overlay modal */}
-            <SettingsModal
+          {/* Mobile Bottom Navigation Bar */}
+          {isUnlocked && (
+            <QuickActionModal
+              isOpen={!!quickEntry}
+              initialType={quickEntry ?? 'expense'}
+              onClose={() => setQuickEntry(null)}
               state={state}
-              userEmail={userEmail}
-              updateState={updateState}
-              exportStateAsJSON={exportStateAsJSON}
-              handleJSONRestore={handleJSONRestore}
-              isOpen={isSettingsOpen}
-              onClose={() => {
-                setIsSettingsOpen(false);
-                // Pick up app-lock changes (PIN, always-lock, idle timeout)
-                // without needing a reload.
-                if (userEmail) {
-                  void getAppLockStatus(userEmail).then((s) => {
-                    if (s) setAppLockStatus(s);
-                  });
-                }
-              }}
-              onLogout={() => {
-                performLogout();
-                setIsSettingsOpen(false);
+              onAddIncome={handleAddIncome}
+              onAddExpense={handleAddExpense}
+              onCreateWallet={() => {
+                setQuickEntry(null);
+                setActiveTab('accounts');
               }}
             />
-          </section>
-        </main>
-
-        {editingTransactionId && state.transactions.some((t) => t.id === editingTransactionId) && (
-          <TransactionEditModal
-            transaction={state.transactions.find((t) => t.id === editingTransactionId)!}
-            cashAccounts={state.cashAccounts}
-            cards={state.cards}
-            onClose={() => setEditingTransactionId(null)}
-            onDelete={handleDeleteTransaction}
-            onSave={handleEditTransaction}
-            currency={state.currency}
-          />
-        )}
-
-        {/* Global Command Palette System */}
-        <CommandPalette
-          isOpen={isCommandPaletteOpen}
-          onClose={() => setIsCommandPaletteOpen(false)}
-          onSelectAction={(actionId) => {
-            if (actionId === 'add-expense' || actionId === 'add-income') {
-              setActiveTab('inflow_outflow');
-            } else if (actionId === 'transfer-funds' || actionId === 'add-card') {
-              setActiveTab('accounts');
-            } else if (actionId === 'nav-dashboard') {
-              setActiveTab('dashboard');
-            } else if (actionId === 'nav-transactions') {
-              setActiveTab('reports');
-            } else if (actionId === 'nav-budgets') {
-              setActiveTab('budgets');
-            } else if (actionId === 'nav-reports') {
-              setActiveTab('reports');
+          )}
+          <BottomNavigation
+            activeTab={
+              activeTab === 'accounts'
+                ? 'wallets'
+                : activeTab === 'inflow_outflow'
+                  ? 'transactions'
+                  : activeTab === 'dashboard'
+                    ? 'dashboard'
+                    : 'more'
             }
-          }}
-        />
+            isMoreOpen={isMobileNavOpen}
+            onTabChange={(tabId) => {
+              setIsMobileNavOpen(false);
+              if (tabId === 'home' || tabId === 'dashboard') setActiveTab('dashboard');
+              else if (tabId === 'wallets') setActiveTab('accounts');
+              else if (tabId === 'transactions') setActiveTab('inflow_outflow');
+              else if (tabId === 'reports') setActiveTab('reports');
+            }}
+            onMoreClick={() => setIsMobileNavOpen(!isMobileNavOpen)}
+            onQuickActionClick={() => setQuickEntry('expense')}
+            inert={!isUnlocked}
+          />
 
-        {/* Mobile Bottom Navigation Bar */}
-        <BottomNavigation
-          activeTab={
-            activeTab === 'accounts'
-              ? 'wallets'
-              : activeTab === 'inflow_outflow'
-                ? 'transactions'
-                : activeTab === 'reports'
-                  ? 'reports'
-                  : 'dashboard'
-          }
-          isMoreOpen={isMobileNavOpen}
-          onTabChange={(tabId) => {
-            setIsMobileNavOpen(false);
-            if (tabId === 'home' || tabId === 'dashboard') setActiveTab('dashboard');
-            else if (tabId === 'wallets') setActiveTab('accounts');
-            else if (tabId === 'transactions') setActiveTab('inflow_outflow');
-            else if (tabId === 'reports') setActiveTab('reports');
-          }}
-          onMoreClick={() => setIsMobileNavOpen(!isMobileNavOpen)}
-          onQuickActionClick={() => setIsCommandPaletteOpen(true)}
-          inert={!isUnlocked}
-        />
-
-        {/* 3. WORKSPACE FOOTER CORE STATUS */}
-        <footer
-          className="bg-[var(--surface)] border-t border-[var(--line)] px-6 py-3.5 z-10 flex flex-col md:flex-row justify-between items-center text-[11px] text-[var(--ink-2)] mono gap-3"
-          inert={!isUnlocked}
-        >
-          <div className="flex items-center gap-2">
-            <CircleDot size={12} className={`${syncView.textClass} motion-reduce:animate-none`} />
-            <span title={syncView.detail}>{syncView.detail}</span>
-          </div>
-          <div className="flex gap-4">
-            <span>
-              © 2026 — Designed & Developed by{' '}
-              <a
-                href="https://emalyaditha.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[var(--ink)] hover:underline transition-colors inline-block py-3 -my-2 px-1"
-              >
-                Emal Yaditha
-              </a>
-              . All rights reserved.
-            </span>
-          </div>
-        </footer>
-      </div>{' '}
-      {/* End of content wrapper canvas area */}
-    </div>
+          {/* 3. WORKSPACE FOOTER CORE STATUS */}
+          <footer
+            className="bg-[var(--surface)] border-t border-[var(--line)] px-6 py-3.5 z-10 flex flex-col md:flex-row justify-between items-center text-[11px] text-[var(--ink-2)] mono gap-3"
+            inert={!isUnlocked}
+          >
+            <div className="flex items-center gap-2">
+              <CircleDot size={12} className={`${syncView.textClass} motion-reduce:animate-none`} />
+              <span title={syncView.detail}>{syncView.detail}</span>
+            </div>
+            <div className="flex gap-4">
+              <span>
+                © 2026 — Designed & Developed by{' '}
+                <a
+                  href="https://emalyaditha.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[var(--ink)] hover:underline transition-colors inline-block py-3 -my-2 px-1"
+                >
+                  Emal Yaditha
+                </a>
+                . All rights reserved.
+              </span>
+            </div>
+          </footer>
+        </div>{' '}
+        {/* End of content wrapper canvas area */}
+      </div>
+    </MotionConfig>
   );
 }

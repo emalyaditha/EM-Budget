@@ -51,7 +51,8 @@ test.describe('Receipt scan end to end', () => {
       return canvas.toDataURL('image/png');
     });
 
-    await page.getByText('Ledger Registry').first().click();
+    await page.getByRole('button', { name: 'Transactions', exact: true }).click();
+    await page.getByText('Scan a receipt or bill').click();
     await expect(page.locator('#receipt-scanner-root')).toBeVisible({ timeout: 20000 });
 
     await page.locator('#receipt-scanner-root input[type="file"]').setInputFiles({

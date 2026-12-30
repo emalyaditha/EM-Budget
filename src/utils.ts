@@ -183,6 +183,15 @@ export function loadStateFromStorage(defaultState: AppState, ownerEmail?: string
 
 const RESTORE_BACKUP_KEY = 'em_budget_restore_backup_v1';
 
+export function clearLocalLedger(email: string) {
+  const key = email.trim().toLowerCase();
+  const owner = localStorage.getItem(STORAGE_OWNER_KEY)?.trim().toLowerCase();
+  if (!owner || owner === key) localStorage.removeItem(STORAGE_KEY);
+  const backup = localStorage.getItem(RESTORE_BACKUP_KEY);
+  if (backup && JSON.parse(backup)?.userProfile?.email?.trim().toLowerCase() === key)
+    localStorage.removeItem(RESTORE_BACKUP_KEY);
+}
+
 export function savePreRestoreBackup(state: AppState) {
   try {
     localStorage.setItem(RESTORE_BACKUP_KEY, JSON.stringify(state));

@@ -74,7 +74,7 @@ test.describe.serial('Auth flows', () => {
       timeout: 20000,
     });
     await expect(page).toHaveTitle(/EM Budget/);
-    await expect(page.getByRole('button', { name: 'Overview Hub' })).toBeVisible({
+    await expect(page.getByRole('button', { name: 'Overview', exact: true })).toBeVisible({
       timeout: 20000,
     });
 

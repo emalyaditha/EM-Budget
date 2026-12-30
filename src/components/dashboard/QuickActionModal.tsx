@@ -8,6 +8,7 @@ import { formatMoney } from '../../lib/money';
 
 interface QuickActionModalProps {
   isOpen: boolean;
+  onCreateWallet?: () => void;
   onClose: () => void;
   state: AppState;
   initialType?: 'expense' | 'income';
@@ -35,6 +36,7 @@ export function QuickActionModal({
   isOpen,
   onClose,
   state,
+  onCreateWallet,
   initialType = 'expense',
   onAddIncome,
   onAddExpense,
@@ -48,8 +50,8 @@ export function QuickActionModal({
   const quickDialogRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
 
   useEffect(() => {
-    setTxType(initialType);
-  }, [initialType]);
+    if (isOpen) setTxType(initialType);
+  }, [initialType, isOpen]);
 
   useEffect(() => {
     setTxCategory(txType === 'expense' ? 'Utilities' : 'Salary');
@@ -114,18 +116,18 @@ export function QuickActionModal({
             role="dialog"
             aria-modal="true"
             aria-label="Quick register"
-            initial={{ y: '100%', opacity: 0.5 }}
+            initial={{ y: 24, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
-            exit={{ y: '100%', opacity: 0.5 }}
+            exit={{ y: 16, opacity: 0 }}
             transition={{ type: 'spring', damping: 25, stiffness: 220 }}
             className="relative w-full md:max-w-md bg-[var(--surface)] border-t md:border border-[var(--line)] rounded-t-[24px] md:rounded-[16px] p-6 text-left z-10 flex flex-col max-h-[90vh] overflow-y-auto card"
           >
             <div className="flex justify-between items-center pb-4 border-b border-[var(--line)]">
               <div className="space-y-1">
-                <h4 className="text-sm font-semibold tracking-tight text-[var(--ink)]">Quick register</h4>
-                <p className="eyebrow">Single-entry ledger record</p>
+                <h4 className="text-sm font-semibold tracking-tight text-[var(--ink)]">New transaction</h4>
               </div>
               <button
+                aria-label="Close transaction"
                 onClick={onClose}
                 className="w-8 h-8 rounded-full border border-[var(--line)] bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink)] hover:border-[var(--line-strong)] transition-colors flex items-center justify-center"
               >
@@ -143,7 +145,7 @@ export function QuickActionModal({
                     : 'text-[var(--ink-2)]'
                 }`}
               >
-                Expense Outflow
+                Expense
               </button>
               <button
                 type="button"
@@ -154,134 +156,158 @@ export function QuickActionModal({
                     : 'text-[var(--ink-2)]'
                 }`}
               >
-                Income Inflow
+                Income
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="bg-[var(--surface-2)] border border-[var(--line)] p-4 rounded-xl space-y-2.5 relative overflow-hidden">
-                <div className="absolute right-2 top-2">
-                  <Sparkles size={14} className="text-[var(--ink-2)] opacity-40 animate-pulse" />
-                </div>
-                <span className="eyebrow block">Ticket Preview</span>
-                <div className="flex justify-between items-baseline">
-                  <span className="text-xs font-bold text-[var(--ink)] truncate max-w-[200px]">
-                    {txTitle || 'Untitled Statement'}
-                  </span>
-                  <span
-                    className={`text-sm font-black mono ${txType === 'expense' ? 'text-[var(--danger)]' : 'text-[var(--success)]'}`}
-                  >
-                    {formatMoney(state.currency, parseFloat(txAmount || '0'))}
-                  </span>
-                </div>
-                <div className="flex justify-between text-[9px] mono text-[var(--ink-3)] border-t border-[var(--line)] pt-2">
-                  <span>Category: {txCategory}</span>
-                  <span>Date: {txDate}</span>
-                </div>
+            {onCreateWallet && !state.cashAccounts.length && !state.cards.length ? (
+              <div className="first-wallet">
+                <p>Add a wallet or card to record your first transaction.</p>
+                <button className="btn-primary" onClick={onCreateWallet}>
+                  Set up a wallet
+                </button>
               </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="quick-fields">
+                <div className="bg-[var(--surface-2)] border border-[var(--line)] p-4 rounded-xl space-y-2.5 relative overflow-hidden">
+                  <div className="absolute right-2 top-2">
+                    <Sparkles size={14} className="text-[var(--ink-2)] opacity-40 animate-pulse" />
+                  </div>
+                  <span className="eyebrow block">Preview</span>
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-xs font-bold text-[var(--ink)] truncate max-w-[200px]">
+                      {txTitle || 'New transaction'}
+                    </span>
+                    <span
+                      className={`text-sm font-black mono ${txType === 'expense' ? 'text-[var(--danger)]' : 'text-[var(--success)]'}`}
+                    >
+                      {formatMoney(state.currency, parseFloat(txAmount || '0'))}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[9px] mono text-[var(--ink-3)] border-t border-[var(--line)] pt-2">
+                    <span>Category: {txCategory}</span>
+                    <span>Date: {txDate}</span>
+                  </div>
+                </div>
 
-              <div className="space-y-1 text-left">
-                <label className="eyebrow">Statement/Title</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Monzo Weekly Grocery"
-                  value={txTitle}
-                  onChange={(e) => setTxTitle(e.target.value)}
-                  className="input"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1 text-left">
-                  <label className="eyebrow">Amount ({state.currency})</label>
+                  <label htmlFor="entry-description" className="eyebrow">
+                    Description
+                  </label>
                   <input
-                    type="number"
+                    id="entry-description"
+                    type="text"
                     required
-                    min="0.01"
-                    step="any"
-                    placeholder="0.00"
-                    value={txAmount}
-                    onChange={(e) => setTxAmount(e.target.value)}
-                    className="input mono"
+                    placeholder="e.g. Weekly groceries"
+                    value={txTitle}
+                    onChange={(e) => setTxTitle(e.target.value)}
+                    className="input"
                   />
                 </div>
 
-                <div className="space-y-1 text-left">
-                  <label className="eyebrow">Category</label>
-                  <select
-                    value={txCategory}
-                    onChange={(e) => setTxCategory(e.target.value)}
-                    className="input cursor-pointer"
-                  >
-                    {txType === 'expense'
-                      ? EXPENSE_CATEGORIES.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))
-                      : INCOME_CATEGORIES.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1 text-left">
+                    <label htmlFor="entry-amount" className="eyebrow">
+                      Amount ({state.currency})
+                    </label>
+                    <input
+                      id="entry-amount"
+                      type="number"
+                      required
+                      min="0.01"
+                      step="any"
+                      placeholder="0.00"
+                      value={txAmount}
+                      onChange={(e) => setTxAmount(e.target.value)}
+                      className="input mono"
+                    />
+                  </div>
+
+                  <div className="space-y-1 text-left">
+                    <label htmlFor="entry-category" className="eyebrow">
+                      Category
+                    </label>
+                    <select
+                      id="entry-category"
+                      value={txCategory}
+                      onChange={(e) => setTxCategory(e.target.value)}
+                      className="input cursor-pointer"
+                    >
+                      {txType === 'expense'
+                        ? EXPENSE_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))
+                        : INCOME_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1 text-left">
+                    <label htmlFor="entry-account" className="eyebrow">
+                      Wallet or card
+                    </label>
+                    <select
+                      id="entry-account"
+                      value={txAccountId}
+                      onChange={(e) => setTxAccountId(e.target.value)}
+                      className="input cursor-pointer"
+                    >
+                      <optgroup label="Cash Accounts">
+                        {state.cashAccounts.map((c) => (
+                          <option key={c.id} value={`cash-${c.id}`}>
+                            {c.name} ({state.currency}
+                            {c.balance.toLocaleString()})
                           </option>
                         ))}
-                  </select>
-                </div>
-              </div>
+                      </optgroup>
+                      <optgroup label="Bank/Debit Cards">
+                        {state.cards
+                          .filter((c) => c.cardType === 'Debit' && !c.isCanceled)
+                          .map((c) => (
+                            <option key={c.id} value={`card-${c.id}`}>
+                              {c.cardName} ({state.currency}
+                              {c.currentBalance.toLocaleString()})
+                            </option>
+                          ))}
+                      </optgroup>
+                    </select>
+                  </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1 text-left">
-                  <label className="eyebrow">Settle Account</label>
-                  <select
-                    value={txAccountId}
-                    onChange={(e) => setTxAccountId(e.target.value)}
-                    className="input cursor-pointer"
+                  <div className="space-y-1 text-left">
+                    <label htmlFor="entry-date" className="eyebrow">
+                      Date
+                    </label>
+                    <input
+                      id="entry-date"
+                      type="date"
+                      required
+                      value={txDate}
+                      onChange={(e) => setTxDate(e.target.value)}
+                      className="input mono cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="ledger-rule" />
+                <div className="pt-4">
+                  <motion.button
+                    whileHover={{ y: -0.5 }}
+                    whileTap={{ scale: 0.99 }}
+                    type="submit"
+                    className="btn-primary w-full text-center justify-center"
                   >
-                    <optgroup label="Cash Accounts">
-                      {state.cashAccounts.map((c) => (
-                        <option key={c.id} value={`cash-${c.id}`}>
-                          {c.name} ({state.currency}
-                          {c.balance.toLocaleString()})
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Bank/Debit Cards">
-                      {state.cards
-                        .filter((c) => c.cardType === 'Debit' && !c.isCanceled)
-                        .map((c) => (
-                          <option key={c.id} value={`card-${c.id}`}>
-                            {c.cardName} ({state.currency}
-                            {c.currentBalance.toLocaleString()})
-                          </option>
-                        ))}
-                    </optgroup>
-                  </select>
+                    {txType === 'expense' ? 'Save expense' : 'Save income'}
+                  </motion.button>
                 </div>
-
-                <div className="space-y-1 text-left">
-                  <label className="eyebrow">Record Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={txDate}
-                    onChange={(e) => setTxDate(e.target.value)}
-                    className="input mono cursor-pointer"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-4 ledger-rule mt-4" />
-              <div className="pt-4">
-                <motion.button
-                  whileHover={{ y: -0.5 }}
-                  whileTap={{ scale: 0.99 }}
-                  type="submit"
-                  className="btn-primary w-full text-center justify-center"
-                >
-                  Confirm ledger entry
-                </motion.button>
-              </div>
-            </form>
+              </form>
+            )}
           </motion.div>
         </div>
       )}

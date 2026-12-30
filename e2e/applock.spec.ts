@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { loginUser, registerUser, uniqueEmail } from './auth';
 
 // Covers the wired app-lock gate: boot decision renders LockScreen instead of
@@ -12,7 +12,7 @@ test.describe.serial('App lock gate', () => {
 
   // fill() can set the DOM value before React's onChange commits state;
   // pressSequentially dispatches trusted key events so state lands first.
-  async function enterPin(page: import('@playwright/test').Page, value: string) {
+  async function enterPin(page: Page, value: string) {
     await page.locator('#lock-pin').clear();
     await page.locator('#lock-pin').pressSequentially(value, { delay: 30 });
     await expect(page.locator('#lock-pin')).toHaveValue(value);
@@ -77,9 +77,9 @@ test.describe.serial('App lock gate', () => {
     await enterPin(page, PIN);
     await expect(page.locator('#full-workspace-view')).toBeVisible();
 
-    await page.locator('#sidebar-more-button-desktop').click();
+    await page.locator('#header-profile-trigger').click();
     const logoutResp = page.waitForResponse((r) => r.url().includes('/api/auth/logout'));
-    await page.getByRole('button', { name: /Disconnect Session/ }).click();
+    await page.getByRole('dialog', { name: 'Profile' }).getByRole('button', { name: 'Sign out' }).click();
     expect((await logoutResp).status()).toBe(200);
 
     // The httpOnly session cookie was expired by the logout response, so the

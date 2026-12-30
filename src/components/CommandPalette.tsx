@@ -1,4 +1,5 @@
-﻿import React, { useState, useEffect } from 'react';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Search,
@@ -29,9 +30,13 @@ interface CommandItem {
 }
 
 export function CommandPalette({ isOpen, onClose, onSelectAction }: CommandPaletteProps) {
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
 
+  useEffect(() => {
+    if (isOpen) document.querySelector('#command-options [aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex, isOpen]);
   const items: CommandItem[] = [
     {
       id: 'add-expense',
@@ -66,7 +71,7 @@ export function CommandPalette({ isOpen, onClose, onSelectAction }: CommandPalet
     },
     {
       id: 'nav-dashboard',
-      title: 'Go to Dashboard',
+      title: 'Go to overview',
       subtitle: 'Net worth & liquidity overview',
       category: 'Navigation',
       icon: <Wallet size={14} />,
@@ -80,8 +85,8 @@ export function CommandPalette({ isOpen, onClose, onSelectAction }: CommandPalet
     },
     {
       id: 'nav-budgets',
-      title: 'Manage Budgets & Goals',
-      subtitle: 'Spending limits and savings',
+      title: 'Manage budgets',
+      subtitle: 'Set category limits',
       category: 'Navigation',
       icon: <PiggyBank size={14} />,
     },
@@ -113,6 +118,9 @@ export function CommandPalette({ isOpen, onClose, onSelectAction }: CommandPalet
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (!isOpen) setQuery('');
+  }, [isOpen]);
   useEffect(() => {
     setSelectedIndex(0);
   }, [query]);
@@ -150,7 +158,11 @@ export function CommandPalette({ isOpen, onClose, onSelectAction }: CommandPalet
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.98, y: -6 }}
             transition={{ type: 'spring', damping: 26, stiffness: 300 }}
-            className="relative w-full max-w-[560px] bg-[var(--surface)] border border-[var(--line)] rounded-2xl shadow-2xl overflow-hidden z-10"
+            ref={dialogRef}
+            role="dialog"
+            aria-label="Search actions"
+            aria-modal="true"
+            className="command-dialog relative w-full max-w-[560px] bg-[var(--surface)] border border-[var(--line)] rounded-2xl shadow-2xl overflow-hidden z-10"
             onKeyDown={handleKeyDownInMenu}
           >
             <div className="flex items-center gap-3 px-4 h-12 border-b border-[var(--line)] bg-[var(--surface)]">
@@ -158,7 +170,8 @@ export function CommandPalette({ isOpen, onClose, onSelectAction }: CommandPalet
               <input
                 type="text"
                 autoFocus
-                placeholder='Type a command… (try "Add Expense")'
+                aria-label="Search actions"
+                placeholder="Search actions and pages"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 className="w-full bg-transparent text-[13px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
@@ -172,7 +185,7 @@ export function CommandPalette({ isOpen, onClose, onSelectAction }: CommandPalet
               </button>
             </div>
 
-            <div className="max-h-[340px] overflow-y-auto p-2">
+            <div role="listbox" id="command-options" className="max-h-[340px] overflow-y-auto p-2">
               {filteredItems.length === 0 ? (
                 <div className="py-10 text-center mono text-[12px] text-[var(--ink-3)]">No matches for “{query}”</div>
               ) : (

@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import type { AppState, AppTab, CategoryIncome, CategoryExpense } from '../types';
-import { ArrowRight, PieChart } from 'lucide-react';
+import { ArrowRight, PieChart, Wallet, CreditCard } from 'lucide-react';
 import {
   AreaChart,
+  CartesianGrid,
   Area,
   XAxis,
   YAxis,
@@ -15,7 +16,7 @@ import {
 import { DashboardHero } from './dashboard/DashboardHero';
 import { QuickActionModal } from './dashboard/QuickActionModal';
 import { AlertsPanel } from './AlertsPanel';
-import { CardFace, faceToneForSeed } from './ui/CardFace';
+import { maskCardNumber } from './ui/CardFace';
 import { TransactionRow } from './ui/TransactionRow';
 import { CategoryChip } from './ui/CategoryChip';
 import { SegmentedControl } from './ui/SegmentedControl';
@@ -24,6 +25,7 @@ import { todayLocal } from '../utils';
 import { formatMoney } from '../lib/money';
 
 interface DashboardProps {
+  onTransfer: () => void;
   state: AppState;
   userEmail?: string;
   aggregateActiveWealth: number;
@@ -104,6 +106,7 @@ export default function Dashboard({
   currentMonthInflow,
   currentMonthOutflow,
   setActiveTab,
+  onTransfer,
   setEditingTransactionId,
   onAddIncome,
   onAddExpense,
@@ -334,288 +337,285 @@ export default function Dashboard({
     >
       <AlertsPanel state={state} />
 
-      <DashboardHero
-        currency={state.currency}
-        aggregateActiveWealth={aggregateActiveWealth}
-        totalCashAmount={totalCashAmount}
-        totalDebitCardsAmount={totalDebitCardsAmount}
-        userName={state.userProfile?.name && state.userProfile.name !== 'User' ? state.userProfile.name : ''}
-        currentMonthInflow={currentMonthInflow}
-        currentMonthOutflow={currentMonthOutflow}
-        todayOutflow={todayOutflow}
-        transactions={state.transactions}
-        onAddExpense={() => openQuick('expense')}
-        onAddIncome={() => openQuick('income')}
-        onViewTransactions={() => setActiveTab('reports')}
-        onSend={() => {
-          setActiveTab('accounts');
-          setTimeout(() => {
-            document.getElementById('transfer-capital')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }, 60);
-        }}
-      />
+      <div className="overview-spread">
+        <DashboardHero
+          currency={state.currency}
+          aggregateActiveWealth={aggregateActiveWealth}
+          totalCashAmount={totalCashAmount}
+          totalDebitCardsAmount={totalDebitCardsAmount}
+          userName={state.userProfile?.name && state.userProfile.name !== 'User' ? state.userProfile.name : ''}
+          currentMonthInflow={currentMonthInflow}
+          currentMonthOutflow={currentMonthOutflow}
+          todayOutflow={todayOutflow}
+          transactions={state.transactions}
+          onAddExpense={() => openQuick('expense')}
+          onAddIncome={() => openQuick('income')}
+          onViewTransactions={() => setActiveTab('reports')}
+          onSend={onTransfer}
+        />
 
-      {/* Accounts carousel — wallet tiles + realistic debit card faces */}
-      {(cashAccounts.length > 0 || debitCards.length > 0) && (
-        <section aria-label="Accounts" className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-between px-1">
-            <p className="eyebrow">Accounts</p>
+        {!cashAccounts.length && !debitCards.length && !state.transactions.length ? (
+          <section className="setup-wallet">
+            <div>
+              <h2>Start with a wallet</h2>
+              <p>Add your cash balance or a bank card to track spending and see your net worth over time.</p>
+              <button className="btn-primary" onClick={() => setActiveTab('accounts')}>
+                Add a wallet <ArrowRight size={16} />
+              </button>
+            </div>
+          </section>
+        ) : (
+          <section aria-label="Portfolio trend" className="card p-5 sm:p-6 flex flex-col gap-5 text-left">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+              <div className="space-y-1">
+                <p className="eyebrow">Portfolio trend</p>
+                <p className="text-[11px] text-[var(--ink-3)]">Net worth · {currentMonthLabel}</p>
+              </div>
+              <SegmentedControl
+                ariaLabel="Trend range"
+                layoutId="dash-trend"
+                value={timeRange}
+                onChange={(id) => setTimeRange(id)}
+                options={[
+                  { id: '1W', label: '1W' },
+                  { id: '1M', label: '1M' },
+                  { id: '3M', label: '3M' },
+                  { id: 'YTD', label: 'YTD' },
+                  { id: '1Y', label: '1Y' },
+                  { id: 'All', label: 'All' },
+                ]}
+              />
+            </div>
+            <div className="trend-plot">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={fullTrendChartData} margin={{ left: -10, right: 6, top: 6, bottom: 0 }}>
+                  <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
+                  <XAxis
+                    dataKey="date"
+                    minTickGap={32}
+                    tickFormatter={formatXAxis}
+                    stroke="var(--ink-3)"
+                    fontSize={10}
+                    fontFamily="JetBrains Mono"
+                    dy={8}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <YAxis
+                    stroke="var(--ink-3)"
+                    fontSize={10}
+                    fontFamily="JetBrains Mono"
+                    dx={-6}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(val) => `${state.currency}${val >= 1000 ? (val / 1000).toFixed(0) + 'k' : val}`}
+                  />
+                  <RechartsTooltip
+                    content={<CustomChartTooltip />}
+                    cursor={{ stroke: 'var(--line-strong)', strokeWidth: 1, strokeDasharray: '3 3' }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="value"
+                    stroke="var(--ink)"
+                    strokeWidth={2.5}
+                    fill="var(--ink)"
+                    fillOpacity={0.06}
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+        )}
+      </div>
+      <div className="overview-columns">
+        {/* Recent activity, grouped by day */}
+        <section aria-label="Recent activity" className="card p-5 sm:p-6 flex flex-col gap-3 text-left">
+          <div className="flex justify-between items-center">
+            <p className="eyebrow">Recent activity</p>
             <button
-              onClick={() => setActiveTab('accounts')}
+              onClick={() => setActiveTab('reports')}
               className="text-[11px] font-bold text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
-              Manage <ArrowRight size={12} />
+              See all <ArrowRight size={12} />
             </button>
           </div>
-          <div className="flex gap-3 overflow-x-auto scrollbar-none snap-x snap-mandatory pb-1 -mx-1 px-1">
-            {cashAccounts.map((acc) => (
-              <div key={acc.id} className="snap-start shrink-0 w-[250px]">
-                <CardFace
-                  bankName={acc.name}
-                  cardName="Cash wallet"
-                  balance={acc.balance}
-                  currency={state.currency}
-                  tone={faceToneForSeed(acc.id)}
-                  width={250}
-                  onClick={() => setActiveTab('accounts')}
-                  badge={
-                    <span className="text-[9px] font-extrabold uppercase tracking-widest text-white/70 border border-white/25 rounded-full px-2 py-0.5">
-                      Cash
-                    </span>
-                  }
-                />
-              </div>
-            ))}
-            {debitCards.map((card) => (
-              <div key={card.id} className="snap-start shrink-0 w-[250px]">
-                <CardFace
-                  bankName={card.bankName}
-                  cardName={card.cardName}
-                  balance={card.currentBalance}
-                  currency={state.currency}
-                  cardNumber={card.cardNumber}
-                  tone={faceToneForSeed(card.id)}
-                  width={250}
-                  onClick={() => setActiveTab('accounts')}
-                  badge={
-                    card.isFrozen ? (
-                      <span className="text-[9px] font-extrabold uppercase tracking-widest text-white/70 border border-white/25 rounded-full px-2 py-0.5">
-                        Frozen
-                      </span>
-                    ) : undefined
-                  }
-                />
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Spend mix donut + budget rings */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <section aria-label="This month spending" className="card p-5 lg:col-span-5 flex flex-col gap-4 text-left">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="eyebrow">Spending mix</p>
-              <p className="text-[11px] text-[var(--ink-3)] mt-0.5">{currentMonthLabel}</p>
-            </div>
-            <span className="icon-chip">
-              <PieChart size={17} />
-            </span>
-          </div>
-          {donutData.length === 0 ? (
-            <div className="py-8 text-center rounded-[var(--r-sm)] border border-dashed border-[var(--line)] bg-[var(--surface-2)]">
-              <p className="text-[12px] text-[var(--ink-2)]">No spending recorded this month.</p>
+          {recentActivity.length === 0 ? (
+            <div className="py-10 text-center rounded-[var(--r-sm)] border border-dashed border-[var(--line)] bg-[var(--surface-2)]">
+              <p className="eyebrow">No activity</p>
+              <p className="text-xs text-[var(--ink-2)] mt-1">Record income or an expense to see it here.</p>
             </div>
           ) : (
-            <div className="flex items-center gap-4">
-              <div className="w-[130px] h-[130px] shrink-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <RechartsPie>
-                    <Pie
-                      data={donutData}
-                      dataKey="value"
-                      nameKey="name"
-                      innerRadius="68%"
-                      outerRadius="100%"
-                      paddingAngle={3}
-                      cornerRadius={6}
-                      strokeWidth={0}
-                      isAnimationActive={false}
-                    >
-                      {donutData.map((entry, i) => (
-                        <Cell key={entry.name} fill={DONUT_COLORS[i % DONUT_COLORS.length]} />
-                      ))}
-                    </Pie>
-                  </RechartsPie>
-                </ResponsiveContainer>
+            <div>
+              {groupedActivity.map((group) => (
+                <div key={group.day}>
+                  <p className="day-head eyebrow !text-[10px]">{group.day}</p>
+                  <div className="divide-y divide-[var(--line)]">
+                    {group.items.map((t) => {
+                      const isInc =
+                        t.type === 'income' ||
+                        t.type === 'deposit' ||
+                        t.type === 'financing' ||
+                        (t.type === 'transfer' && t.amount > 0);
+                      return (
+                        <div key={`${t.logType}-${t.id}`} className="[&:last-child]:border-b-0">
+                          <TransactionRow
+                            title={t.title}
+                            subtitle={t.accountType === 'cash' ? 'Cash' : 'Card'}
+                            category={t.category}
+                            isIncome={isInc}
+                            amountText={formatMoney(state.currency, t.amount)}
+                            onClick={t.logType === 'transaction' ? () => setEditingTransactionId(t.id) : undefined}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+        {/* Spend mix donut + budget rings */}
+        <div className="overview-insights">
+          {(cashAccounts.length > 0 || debitCards.length > 0) && (
+            <section aria-label="Accounts" className="account-directory">
+              <div className="flex items-center justify-between">
+                <p className="eyebrow">Accounts</p>
+                <button
+                  className="flex items-center gap-1 text-xs font-semibold"
+                  onClick={() => setActiveTab('accounts')}
+                >
+                  Manage <ArrowRight size={14} />
+                </button>
               </div>
-              <ul className="min-w-0 flex-1 space-y-2">
-                {donutData.map((entry, i) => (
-                  <li key={entry.name} className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }}
-                    />
-                    <span className="text-[11px] font-semibold text-[var(--ink)] truncate flex-1">{entry.name}</span>
-                    <span className="money text-[11px] text-[var(--ink-2)] shrink-0">
-                      {donutTotal > 0 ? Math.round((entry.value / donutTotal) * 100) : 0}%
+              <div className="account-list">
+                {cashAccounts.map((account) => (
+                  <button key={account.id} onClick={() => setActiveTab('accounts')}>
+                    <Wallet size={19} />
+                    <span>
+                      {account.name}
+                      <small>Cash</small>
+                    </span>
+                    <strong>{formatMoney(state.currency, account.balance)}</strong>
+                  </button>
+                ))}
+                {debitCards.map((card) => (
+                  <button key={card.id} onClick={() => setActiveTab('accounts')}>
+                    <CreditCard size={19} />
+                    <span>
+                      {card.bankName}
+                      <small>
+                        {card.cardName} {card.cardNumber && maskCardNumber(card.cardNumber)}{' '}
+                        {card.isFrozen && '(Frozen)'}
+                      </small>
+                    </span>
+                    <strong>{formatMoney(state.currency, card.currentBalance)}</strong>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          <section aria-label="This month spending" className="card p-5 lg:col-span-5 flex flex-col gap-4 text-left">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="eyebrow">Spending mix</p>
+                <p className="text-[11px] text-[var(--ink-3)] mt-0.5">{currentMonthLabel}</p>
+              </div>
+              <span className="icon-chip">
+                <PieChart size={17} />
+              </span>
+            </div>
+            {donutData.length === 0 ? (
+              <div className="py-8 text-center rounded-[var(--r-sm)] border border-dashed border-[var(--line)] bg-[var(--surface-2)]">
+                <p className="text-[12px] text-[var(--ink-2)]">No spending recorded this month.</p>
+              </div>
+            ) : (
+              <div className="flex items-center gap-4">
+                <div className="w-[130px] h-[130px] shrink-0">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <RechartsPie>
+                      <Pie
+                        data={donutData}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius="68%"
+                        outerRadius="100%"
+                        paddingAngle={3}
+                        cornerRadius={6}
+                        strokeWidth={0}
+                        isAnimationActive={false}
+                      >
+                        {donutData.map((entry, i) => (
+                          <Cell key={entry.name} fill={DONUT_COLORS[i % DONUT_COLORS.length]} />
+                        ))}
+                      </Pie>
+                    </RechartsPie>
+                  </ResponsiveContainer>
+                </div>
+                <ul className="min-w-0 flex-1 space-y-2">
+                  {donutData.map((entry, i) => (
+                    <li key={entry.name} className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }}
+                      />
+                      <span className="text-[11px] font-semibold text-[var(--ink)] truncate flex-1">{entry.name}</span>
+                      <span className="money text-[11px] text-[var(--ink-2)] shrink-0">
+                        {donutTotal > 0 ? Math.round((entry.value / donutTotal) * 100) : 0}%
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+
+          <section aria-label="Budgets" className="card p-5 lg:col-span-7 flex flex-col gap-4 text-left">
+            <div className="flex items-center justify-between">
+              <p className="eyebrow">Budgets</p>
+              <button
+                onClick={() => setActiveTab('budgets')}
+                className="text-[11px] font-bold text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                All budgets <ArrowRight size={12} />
+              </button>
+            </div>
+            {liveBudgetTray.length === 0 ? (
+              <div className="py-8 text-center rounded-[var(--r-sm)] border border-dashed border-[var(--line)] bg-[var(--surface-2)]">
+                <p className="text-[12px] text-[var(--ink-2)]">
+                  No budgets yet — set one to track limits per category.
+                </p>
+              </div>
+            ) : (
+              <ul className="space-y-3.5">
+                {liveBudgetTray.slice(0, 4).map((b) => (
+                  <li key={b.category} className="flex items-center gap-3">
+                    <CategoryChip category={b.category} size="sm" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline justify-between gap-2 mb-1.5">
+                        <span className="text-[12px] font-bold text-[var(--ink)] truncate">{b.category}</span>
+                        <span className="money text-[10px] text-[var(--ink-3)] shrink-0">
+                          {state.currency}
+                          {b.spent.toLocaleString()} / {b.limit.toLocaleString()}
+                        </span>
+                      </span>
+                      <ProgressBarThick percent={b.percent} tone={toneForPercent(b.percent)} />
                     </span>
                   </li>
                 ))}
               </ul>
-            </div>
-          )}
-        </section>
-
-        <section aria-label="Budgets" className="card p-5 lg:col-span-7 flex flex-col gap-4 text-left">
-          <div className="flex items-center justify-between">
-            <p className="eyebrow">Budgets</p>
-            <button
-              onClick={() => setActiveTab('budgets')}
-              className="text-[11px] font-bold text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              All budgets <ArrowRight size={12} />
-            </button>
-          </div>
-          {liveBudgetTray.length === 0 ? (
-            <div className="py-8 text-center rounded-[var(--r-sm)] border border-dashed border-[var(--line)] bg-[var(--surface-2)]">
-              <p className="text-[12px] text-[var(--ink-2)]">No budgets yet — set one to track limits per category.</p>
-            </div>
-          ) : (
-            <ul className="space-y-3.5">
-              {liveBudgetTray.slice(0, 4).map((b) => (
-                <li key={b.category} className="flex items-center gap-3">
-                  <CategoryChip category={b.category} size="sm" />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-baseline justify-between gap-2 mb-1.5">
-                      <span className="text-[12px] font-bold text-[var(--ink)] truncate">{b.category}</span>
-                      <span className="money text-[10px] text-[var(--ink-3)] shrink-0">
-                        {state.currency}
-                        {b.spent.toLocaleString()} / {b.limit.toLocaleString()}
-                      </span>
-                    </span>
-                    <ProgressBarThick percent={b.percent} tone={toneForPercent(b.percent)} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+            )}
+          </section>
+        </div>
       </div>
-
-      {/* Portfolio trend */}
-      <section aria-label="Portfolio trend" className="card p-5 sm:p-6 flex flex-col gap-5 text-left">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div className="space-y-1">
-            <p className="eyebrow">Portfolio trend</p>
-            <p className="text-[11px] text-[var(--ink-3)]">Cumulative net worth · {currentMonthLabel}</p>
-          </div>
-          <SegmentedControl
-            ariaLabel="Trend range"
-            layoutId="dash-trend"
-            value={timeRange}
-            onChange={(id) => setTimeRange(id)}
-            options={[
-              { id: '1W', label: '1W' },
-              { id: '1M', label: '1M' },
-              { id: '3M', label: '3M' },
-              { id: 'YTD', label: 'YTD' },
-              { id: '1Y', label: '1Y' },
-              { id: 'All', label: 'All' },
-            ]}
-          />
-        </div>
-        <div className="w-full h-[220px] sm:h-[260px]">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={fullTrendChartData} margin={{ left: -10, right: 6, top: 6, bottom: 0 }}>
-              <XAxis
-                dataKey="date"
-                tickFormatter={formatXAxis}
-                stroke="var(--ink-3)"
-                fontSize={10}
-                fontFamily="JetBrains Mono"
-                dy={8}
-                tickLine={false}
-                axisLine={false}
-              />
-              <YAxis
-                stroke="var(--ink-3)"
-                fontSize={10}
-                fontFamily="JetBrains Mono"
-                dx={-6}
-                tickLine={false}
-                axisLine={false}
-                tickFormatter={(val) => `${state.currency}${val >= 1000 ? (val / 1000).toFixed(0) + 'k' : val}`}
-              />
-              <RechartsTooltip
-                content={<CustomChartTooltip />}
-                cursor={{ stroke: 'var(--line-strong)', strokeWidth: 1, strokeDasharray: '3 3' }}
-              />
-              <Area
-                type="monotone"
-                dataKey="value"
-                stroke="var(--ink)"
-                strokeWidth={1.5}
-                fill="var(--ink)"
-                fillOpacity={0.06}
-                dot={false}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </section>
-
-      {/* Recent activity, grouped by day */}
-      <section aria-label="Recent activity" className="card p-5 sm:p-6 flex flex-col gap-3 text-left">
-        <div className="flex justify-between items-center">
-          <p className="eyebrow">Recent activity</p>
-          <button
-            onClick={() => setActiveTab('reports')}
-            className="text-[11px] font-bold text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-          >
-            See all <ArrowRight size={12} />
-          </button>
-        </div>
-        {recentActivity.length === 0 ? (
-          <div className="py-10 text-center rounded-[var(--r-sm)] border border-dashed border-[var(--line)] bg-[var(--surface-2)]">
-            <p className="eyebrow">No activity</p>
-            <p className="text-xs text-[var(--ink-2)] mt-1">No ledger entries yet.</p>
-          </div>
-        ) : (
-          <div>
-            {groupedActivity.map((group) => (
-              <div key={group.day}>
-                <p className="day-head eyebrow !text-[10px]">{group.day}</p>
-                <div className="divide-y divide-[var(--line)]">
-                  {group.items.map((t) => {
-                    const isInc =
-                      t.type === 'income' ||
-                      t.type === 'deposit' ||
-                      t.type === 'financing' ||
-                      (t.type === 'transfer' && t.amount > 0);
-                    return (
-                      <div key={`${t.logType}-${t.id}`} className="[&:last-child]:border-b-0">
-                        <TransactionRow
-                          title={t.title}
-                          subtitle={t.accountType === 'cash' ? 'Cash' : 'Card'}
-                          category={t.category}
-                          isIncome={isInc}
-                          amountText={formatMoney(state.currency, t.amount)}
-                          onClick={t.logType === 'transaction' ? () => setEditingTransactionId(t.id) : undefined}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
       <QuickActionModal
+        onCreateWallet={() => {
+          setIsQuickTxOpen(false);
+          setActiveTab('accounts');
+        }}
         isOpen={isQuickTxOpen}
         onClose={() => setIsQuickTxOpen(false)}
         state={state}

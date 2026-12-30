@@ -1,6 +1,7 @@
-﻿import React, { useState, useEffect, useRef, useCallback } from 'react';
+﻿import { Brand } from './Navigation';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { apiUrl, safeJson } from '../lib/api';
-import { Mail, ShieldCheck, KeyRound, AlertCircle, RefreshCw, Lock, ArrowRight, Eye, EyeOff, Key } from 'lucide-react';
+import { Mail, Lock, KeyRound, ShieldCheck, AlertCircle, RefreshCw, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { getSupabaseConfig } from '../supabase';
 
@@ -405,30 +406,24 @@ export default function EmailLogin({ onUnlocked }: EmailLoginProps) {
       id="email-2fa-container"
       className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 overflow-y-auto bg-[var(--bg)] text-[var(--ink)]"
     >
-      {/* dot-grid is on body; no gradients */}
-      <div className="w-full max-w-[420px]">
-        <div className="card p-8 md:p-9">
-          <div className="flex flex-col items-center text-center">
-            <div className="w-11 h-11 rounded-full bg-[var(--surface-2)] border border-[var(--line)] flex items-center justify-center text-[var(--ink-2)] mb-5">
-              {step === 'enter-email' ? (
-                <Lock size={18} />
-              ) : step === 'login-password' || isCreateStep ? (
-                <Key size={18} />
-              ) : (
-                <KeyRound size={18} />
-              )}
-            </div>
-            <h1 className="text-[18px] font-bold tracking-tight text-[var(--ink)]">EM Budget</h1>
-            <p className="eyebrow mt-1.5">Secure ledger — sign in</p>
-            <p className="text-[12px] leading-5 text-[var(--ink-2)] mt-3 max-w-[32ch]">
-              {step === 'enter-email' && 'Enter your email to continue. We\u2019ll check your vault or create one.'}
-              {step === 'login-password' && `Enter the password for ${email}.`}
-              {isOtpStep && `Code sent to ${email}. Enter the 6-digit code.`}
-              {isCreateStep && 'Create a strong password to seal your vault.'}
-            </p>
-          </div>
-
-          <div className="ledger-rule my-6" />
+      <div className="auth-frame">
+        <div className="auth-content">
+          <Brand />
+          <h1 key={step}>
+            {step === 'enter-email'
+              ? 'Sign in'
+              : isOtpStep
+                ? 'Verify your email'
+                : isCreateStep
+                  ? 'Create a password'
+                  : 'Welcome back'}
+          </h1>
+          <p>
+            {step === 'enter-email' && 'Use your email to continue or create an account.'}
+            {step === 'login-password' && `Enter the password for ${email}.`}
+            {isOtpStep && `Code sent to ${email}. Enter the 6-digit code.`}
+            {isCreateStep && 'Choose a password for your account.'}
+          </p>
 
           <AnimatePresence mode="wait">
             {step === 'enter-email' && (
@@ -477,7 +472,7 @@ export default function EmailLogin({ onUnlocked }: EmailLoginProps) {
                   )}
                 </button>
                 <p className="text-[11px] leading-4 text-[var(--ink-3)] text-center">
-                  We\u2019ll email you only for verification. No marketing.
+                  We may send a code to verify your email.
                 </p>
               </motion.form>
             )}
@@ -817,8 +812,6 @@ export default function EmailLogin({ onUnlocked }: EmailLoginProps) {
             )}
           </AnimatePresence>
         </div>
-
-        <p className="eyebrow text-center mt-6 opacity-60">Paper ledger · local-first · cloud-synced</p>
       </div>
     </div>
   );

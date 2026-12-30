@@ -74,6 +74,7 @@ vi.mock('./services/authSession', () => ({
 
 // ─── Imports after mocks ─────────────────────────────────────────────────────
 import {
+  truncateAllDataInSupabase,
   syncStateToSupabase,
   syncStateFromSupabase,
   getSupabaseClient,
@@ -84,7 +85,7 @@ import {
   isEmailLoadedFromCloud,
   SYNC_RPC_RETRY,
 } from './supabase';
-import { markStateDirty, isStateDirty } from './utils';
+import { clearLocalLedger, markStateDirty, isStateDirty } from './utils';
 import type { AppState } from './types';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -136,6 +137,45 @@ describe('supabase.ts — sync functions', () => {
       if (key === 'cashflow_supabase_key_v1') return 'test-anon-key';
       return null;
     });
+  });
+
+  it('wipes every ledger collection after pending saves and blocks stale autosaves during the wipe', async () => {
+    const email = 'test@example.com';
+    const client = getSupabaseClient() as unknown as MockSupabaseClient;
+    const empty = makeTestState({ pinEnabled: true, pinCode: '4562' });
+    const full = structuredClone(empty);
+    for (const value of Object.values(full)) if (Array.isArray(value)) (value as unknown[]).push({ id: 'old' });
+    const older = syncStateToSupabase(email, empty, true);
+    const wipe = truncateAllDataInSupabase(email, full);
+    expect((await syncStateToSupabase(email, full, true)).success).toBe(false);
+    await older;
+    expect(await wipe).toEqual({ success: true, state: empty });
+    expect(client.rpc).toHaveBeenCalledTimes(2);
+    const payload = client.rpc.mock.calls[1][1];
+    expect(payload.p_email).toBe(email);
+    expect(payload.p_state).toEqual({ ...empty, pinCode: '' });
+    for (const [field, value] of Object.entries(payload))
+      if (!['p_state', 'p_email'].includes(field)) expect(value).toEqual([]);
+  });
+
+  it('does not return a replacement ledger when cloud deletion fails', async () => {
+    const client = getSupabaseClient() as unknown as MockSupabaseClient;
+    client.rpc.mockResolvedValue({ data: { success: false, error: 'denied' }, error: null });
+    const result = await truncateAllDataInSupabase('test@example.com', makeTestState());
+    expect(result).toEqual({ success: false, error: 'denied' });
+  });
+
+  it('clears the local mirror and only matching restore backups', () => {
+    const backup = 'em_budget_restore_backup_v1';
+    vi.mocked(localStorage.getItem).mockImplementation((k) =>
+      k === backup ? JSON.stringify(makeTestState()) : 'test@example.com',
+    );
+    clearLocalLedger('other@example.com');
+    expect(localStorage.removeItem).not.toHaveBeenCalledWith(backup);
+    expect(localStorage.removeItem).not.toHaveBeenCalledWith('cashflow_manager_state_v1');
+    clearLocalLedger('test@example.com');
+    expect(localStorage.removeItem).toHaveBeenCalledWith(backup);
+    expect(localStorage.removeItem).toHaveBeenCalledWith('cashflow_manager_state_v1');
   });
 
   afterEach(() => {

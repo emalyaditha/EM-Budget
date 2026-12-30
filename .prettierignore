@@ -14,3 +14,7 @@ package-lock.json
 supabase/.temp
 # gitleaks CI artifact
 results.sarif
+
+# Xcode and Capacitor generated files
+ios/
+build/

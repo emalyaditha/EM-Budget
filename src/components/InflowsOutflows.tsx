@@ -293,7 +293,10 @@ export default function InflowsOutflows({
         </button>
       </div>
 
-      <ReceiptScanner onScanSuccess={handleScanSuccess} currency={currency} />
+      <details className="scan-disclosure">
+        <summary>Scan a receipt or bill</summary>
+        <ReceiptScanner onScanSuccess={handleScanSuccess} currency={currency} />
+      </details>
 
       <div className="card p-5 md:p-6 relative overflow-hidden">
         <div className="rainbow-bar absolute top-0 left-0 right-0 !h-1 opacity-80" />
@@ -304,7 +307,7 @@ export default function InflowsOutflows({
         {toggleForm === 'income' ? (
           <form onSubmit={handleIncomeSubmit} className="space-y-5" id="log-income-form">
             <div>
-              <span className="eyebrow">Capture inflow</span>
+              <span className="eyebrow">Income details</span>
               <p className="text-xs text-[var(--ink-2)] mt-1">Record money in — salary, freelance, business.</p>
             </div>
             <div className="ledger-rule" />

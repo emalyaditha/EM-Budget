@@ -22,9 +22,13 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "e2e": "playwright test",
-    "e2e:headed": "playwright test --headed"
+    "e2e:headed": "playwright test --headed",
+    "ios:build": "node scripts/build-ios.mjs",
+    "ios:sync": "npm run ios:build && cap sync ios"
   },
   "dependencies": {
+    "@capacitor/core": "8.7.2",
+    "@capacitor/ios": "8.7.2",
     "@google/genai": "^2.14.0",
     "@simplewebauthn/browser": "^13.3.0",
     "@simplewebauthn/server": "^13.3.3",
@@ -47,6 +51,7 @@
     "postcss": "^8.5.26"
   },
   "devDependencies": {
+    "@capacitor/cli": "8.7.2",
     "@playwright/test": "^1.63.0",
     "@tailwindcss/vite": "^4.1.14",
     "@testing-library/dom": "^10.4.1",
@@ -59,7 +64,7 @@
     "@types/react-dom": "^19.2.3",
     "@types/supertest": "^7.2.1",
     "@vitejs/plugin-react": "^5.0.4",
-    "@vitest/coverage-v8": "^4.1.8",
+    "@vitest/coverage-v8": "^4.1.12",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.25.0",
     "eslint": "^9.21.0",
@@ -71,11 +76,11 @@
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
-    "typescript-eslint": "^8.65.0",
+    "typescript-eslint": "^8.79.0",
     "vite": "^6.2.3",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   },
   "optionalDependencies": {
-    "@sentry/node": "^8.55.2"
+    "@sentry/node": "^11.30.0"
   }
 }

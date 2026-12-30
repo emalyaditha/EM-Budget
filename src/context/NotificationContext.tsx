@@ -70,7 +70,7 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
       <div
         aria-live="polite"
         aria-atomic="true"
-        className="fixed top-4 left-4 right-4 md:left-auto md:right-4 z-[9999] flex flex-col gap-2 items-center md:items-end"
+        className="fixed top-[calc(env(safe-area-inset-top,0px)+5.5rem)] left-4 right-4 md:left-auto md:right-4 z-[9999] flex flex-col gap-2 items-center md:items-end"
       >
         <AnimatePresence>
           {toasts.map((toast) => (
@@ -97,6 +97,7 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
               {toast.type === 'info' && <Info size={20} className="text-[var(--ink-2)]" />}
               <p className="text-sm font-medium">{toast.message}</p>
               <button
+                aria-label="Dismiss message"
                 className="ml-auto text-[var(--ink-2)] hover:text-[var(--ink)]"
                 onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
               >

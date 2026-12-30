@@ -1,4 +1,5 @@
-﻿import React, { useState } from 'react';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import React, { useState } from 'react';
 import type { AppNotification } from '../types';
 import { Bell, Check, Trash2, X, AlertTriangle, Info, Calendar } from 'lucide-react';
 
@@ -19,12 +20,17 @@ export default function NotificationDrawer({
   isOpen,
   onClose,
 }: NotificationDrawerProps) {
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   if (!isOpen) return null;
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
     <div
+      ref={dialogRef}
+      role="dialog"
+      aria-label="Notifications"
+      aria-modal="true"
       id="notification-sheet"
       className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center sm:items-end p-0 sm:p-6"
     >
