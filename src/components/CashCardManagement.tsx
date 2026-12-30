@@ -281,12 +281,10 @@ export default function CashCardManagement({
     if (!action) return;
     if (action === 'card') setIsAddingCard(true);
     const frame = requestAnimationFrame(() => {
-      document
-        .getElementById(action === 'card' ? 'wallet-cards' : 'transfer-capital')
-        ?.scrollIntoView({
-          block: 'start',
-          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-        });
+      document.getElementById(action === 'card' ? 'wallet-cards' : 'transfer-capital')?.scrollIntoView({
+        block: 'start',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      });
       clearAction?.(null);
     });
     return () => cancelAnimationFrame(frame);
