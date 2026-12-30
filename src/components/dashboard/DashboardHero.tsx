@@ -20,15 +20,6 @@ interface DashboardHeroProps {
   onSend?: () => void;
 }
 
-const TONE_BG: Record<string, string> = {
-  pink: 'var(--pastel-pink)',
-  mint: 'var(--pastel-mint)',
-  yellow: 'var(--pastel-yellow)',
-  lavender: 'var(--pastel-lavender)',
-  blue: 'var(--pastel-blue)',
-  ink: 'var(--surface-3)',
-};
-
 function getFirstName(full: string) {
   if (!full) return '';
   const n = full.trim().split(/\s+/)[0];
@@ -37,30 +28,17 @@ function getFirstName(full: string) {
 
 function QuickAction({
   label,
-  tone,
   onClick,
   icon: Icon,
 }: {
   label: string;
-  tone: string;
   onClick?: () => void;
-  icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
+  icon: React.ComponentType<{ size?: number }>;
 }) {
   return (
-    <button type="button" onClick={onClick} className="flex flex-col items-center gap-1.5 group cursor-pointer min-w-0">
-      <span
-        className="w-12 h-12 rounded-full grid place-items-center pressable transition-colors group-hover:text-[var(--ink)]"
-        style={{
-          background: `color-mix(in oklab, ${TONE_BG[tone] ?? tone} 55%, var(--surface))`,
-          border: `1px solid color-mix(in oklab, ${TONE_BG[tone] ?? tone} 70%, var(--line))`,
-          color: 'var(--ink)',
-        }}
-      >
-        <Icon size={18} strokeWidth={2.2} />
-      </span>
-      <span className="text-[10px] font-bold text-[var(--ink-2)] group-hover:text-[var(--ink)] whitespace-nowrap">
-        {label}
-      </span>
+    <button type="button" onClick={onClick}>
+      <Icon size={18} />
+      {label}
     </button>
   );
 }
@@ -85,34 +63,14 @@ export function DashboardHero({
   const positive = net >= 0;
 
   return (
-    <section className="card card-lg p-5 sm:p-7 flex flex-col gap-6 text-left" aria-label="Balance overview">
-      {/* Greeting + today's spend */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="eyebrow">{firstName ? `Welcome back, ${firstName}` : 'Welcome back'}</p>
-          <p className="text-[13px] font-semibold text-[var(--ink)] mt-1">Here is your money today.</p>
-        </div>
-        <div
-          className="shrink-0 text-right rounded-[var(--r-sm)] border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2"
-          title="Spent today"
-        >
-          <p className="eyebrow !text-[9px]">Spent · today</p>
-          {todayOutflow > 0 ? (
-            <p className="money text-sm font-bold mt-0.5" style={{ color: 'var(--danger)' }}>
-              {formatMoney(currency, todayOutflow, { maxFractionDigits: 0 })}
-            </p>
-          ) : (
-            <p className="money text-sm font-bold mt-0.5 text-[var(--ink-3)]">No spend yet</p>
-          )}
-        </div>
-      </div>
-
+    <section className="balance-panel" aria-label="Balance overview">
+      <h1>{firstName ? `Welcome back, ${firstName}` : 'Overview'}</h1>
       {/* Giant balance + delta chip */}
-      <div className="flex flex-col gap-2.5">
+      <div className="balance-total flex flex-col gap-2.5">
         <p className="eyebrow !text-[10px]">Total balance</p>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <p className={`money-display ${liquidCash < 0 ? 'text-[var(--danger)]' : 'text-[var(--ink)]'}`}>
-            <AnimatedCountUp value={Math.abs(liquidCash)} duration={900} prefix={`${currency} `} />
+            <AnimatedCountUp value={liquidCash} duration={450} prefix={`${currency} `} />
           </p>
           <span className={`delta-chip ${positive ? 'delta-up' : 'delta-down'}`} title="This month net">
             {positive ? '▲' : '▼'} {formatMoney(currency, net, { maxFractionDigits: 0 })}
@@ -126,16 +84,8 @@ export function DashboardHero({
         </p>
       </div>
 
-      {/* Quick actions row */}
-      <div className="flex items-start justify-between gap-2 px-1">
-        <QuickAction label="Add" tone={TONE_BG.pink} icon={Plus} onClick={onAddExpense} />
-        <QuickAction label="Receive" tone={TONE_BG.mint} icon={ArrowDownLeft} onClick={onAddIncome} />
-        <QuickAction label="Send" tone={TONE_BG.blue} icon={Send} onClick={onSend} />
-        <QuickAction label="Reports" tone={TONE_BG.lavender} icon={BarChart3} onClick={onViewTransactions} />
-      </div>
-
       {/* Income / spend strip */}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="balance-month">
         <div className="rounded-[var(--r-sm)] border border-[var(--line)] bg-[var(--surface-2)] p-3.5">
           <p className="eyebrow !text-[9px]">Income · month</p>
           <p className="money text-sm font-bold mt-1" style={{ color: 'var(--success)' }}>
@@ -148,6 +98,18 @@ export function DashboardHero({
             {formatMoney(currency, currentMonthOutflow, { maxFractionDigits: 0 })}
           </p>
         </div>
+        <div title="Spent today">
+          <p className="eyebrow">Spent &middot; today</p>
+          <p className="money">
+            {todayOutflow > 0 ? formatMoney(currency, todayOutflow, { maxFractionDigits: 0 }) : 'No spend yet'}
+          </p>
+        </div>
+      </div>
+      <div className="balance-actions">
+        <QuickAction label="Expense" icon={Plus} onClick={onAddExpense} />
+        <QuickAction label="Income" icon={ArrowDownLeft} onClick={onAddIncome} />
+        <QuickAction label="Transfer" icon={Send} onClick={onSend} />
+        <QuickAction label="Reports" icon={BarChart3} onClick={onViewTransactions} />
       </div>
     </section>
   );

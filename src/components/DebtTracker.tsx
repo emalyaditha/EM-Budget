@@ -196,13 +196,13 @@ export default function DebtTracker({
       <div className="gradient-card hero-rose p-6 overflow-hidden">
         <div className="flex flex-col sm:flex-row justify-between gap-4 relative z-10">
           <div>
-            <p className="eyebrow !text-white/60">Liabilities</p>
-            <h2 className="text-[22px] font-bold tracking-tight mt-1 text-white">Debts</h2>
-            <p className="text-[13px] mt-1 text-white/60">Outstanding debts · hairline progress · ledger history.</p>
+            <p className="eyebrow !text-white/60">Repayment progress</p>
+            <h2 className="text-[22px] font-bold tracking-tight mt-1 text-white">Outstanding balance</h2>
+            <p className="text-[13px] mt-1 text-white/60">See how much you owe and track repayments.</p>
           </div>
           <div className="flex flex-col items-start sm:items-end gap-1 relative z-10">
             <span className="pill !bg-white/10 !border-white/15 !text-white mono !text-[11px]">
-              {overallClearedPercent}% repaid
+              {totalOriginalDebt > 0 ? overallClearedPercent + '% repaid' : 'No debt'}
             </span>
             <span className="mono text-[26px] font-bold tracking-tight text-white">
               {currency} {totalRemainingDebt.toLocaleString()}
@@ -211,16 +211,18 @@ export default function DebtTracker({
               remaining · {currency}
               {totalOriginalDebt.toLocaleString()} original
             </span>
-            <div className="h-2 w-full sm:w-48 mt-2 rounded-full bg-white/10 overflow-hidden">
-              <div className="h-full mw-progress" style={{ width: `${overallClearedPercent}%` }} />
-            </div>
+            {totalOriginalDebt > 0 && (
+              <div className="h-2 w-full sm:w-48 mt-2 rounded-full bg-white/10 overflow-hidden">
+                <div className="h-full mw-progress" style={{ width: `${overallClearedPercent}%` }} />
+              </div>
+            )}
           </div>
         </div>
       </div>
 
       <div className="flex justify-between items-center">
         <div>
-          <p className="eyebrow">Creditor registry</p>
+          <p className="eyebrow">Creditors</p>
           <p className="mono text-[11px] mt-1" style={{ color: 'var(--ink-3)' }}>
             {activeDebts.length} outstanding
           </p>

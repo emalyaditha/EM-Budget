@@ -167,7 +167,7 @@ export default function SubscriptionManagement({
           <div>
             <p className="eyebrow !text-white/60">Recurring</p>
             <h2 className="text-[22px] font-bold tracking-tight mt-1 text-white">Subscriptions</h2>
-            <p className="text-[13px] mt-1 text-white/60">Ledger of recurring charges — status pills, due mono.</p>
+            <p className="text-[13px] mt-1 text-white/60">Track recurring charges and upcoming payments.</p>
           </div>
           <button
             onClick={() => {

@@ -541,15 +541,29 @@ class CloudSyncService {
             </div>
             <div className="ledger-rule" />
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <nav className="preferences-nav" aria-label="Settings sections">
+              {['profile', 'security', 'sync', 'backup', 'developer'].map((section) => (
+                <button
+                  key={section}
+                  onClick={() => {
+                    const target = document.getElementById('preferences-' + section);
+                    target?.focus({ preventScroll: true });
+                    target?.scrollIntoView({
+                      block: 'start',
+                      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+                    });
+                  }}
+                >
+                  {section}
+                </button>
+              ))}
+            </nav>
+            <div className="preferences-body flex-1 overflow-y-auto p-6 space-y-6">
               {/* Cloud Sync */}
-              <section className="space-y-3">
+              <section tabIndex={-1} id="preferences-sync" className="space-y-3">
                 <div className="eyebrow flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5">
                     <Cloud size={11} /> Cloud sync
-                  </span>
-                  <span className="mono text-[10px] font-normal normal-case tracking-normal px-2 py-0.5 rounded-full border border-[var(--line)] bg-[var(--surface-2)] text-[var(--ink-2)]">
-                    Flutter ready
                   </span>
                 </div>
                 <div className="card-flat p-5 space-y-4">
@@ -648,7 +662,7 @@ class CloudSyncService {
               </section>
 
               {/* App Lock */}
-              <section className="space-y-3">
+              <section tabIndex={-1} id="preferences-security" className="space-y-3">
                 <div className="eyebrow flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5">
                     <Fingerprint size={11} /> App Lock
@@ -982,7 +996,7 @@ class CloudSyncService {
               </section>
 
               {/* Developer */}
-              <section className="space-y-2">
+              <section tabIndex={-1} id="preferences-developer" className="space-y-2">
                 <p className="eyebrow">Developer blueprints</p>
                 <div className="card-flat overflow-hidden">
                   <button
@@ -1026,7 +1040,7 @@ class CloudSyncService {
               </section>
 
               {/* Identity & prefs */}
-              <section className="space-y-3">
+              <section tabIndex={-1} id="preferences-profile" className="space-y-3">
                 <p className="eyebrow inline-flex items-center gap-1.5">
                   <Shield size={11} /> Identity &amp; preferences
                 </p>
@@ -1070,7 +1084,7 @@ class CloudSyncService {
               </section>
 
               {/* Backup */}
-              <section className="space-y-3">
+              <section tabIndex={-1} id="preferences-backup" className="space-y-3">
                 <p className="eyebrow inline-flex items-center gap-1.5">
                   <Database size={11} /> Backup
                 </p>

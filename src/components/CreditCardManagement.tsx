@@ -302,7 +302,7 @@ export default function CreditCardManagement({
           </div>
           <div>
             <span className="eyebrow !text-white/60">Credit ledger</span>
-            <h3 className="text-[13px] font-bold tracking-tight text-white -mt-0.5">Credit Facilities</h3>
+            <h3 className="text-[13px] font-bold tracking-tight text-white -mt-0.5">Credit cards</h3>
           </div>
           <span className="ml-auto pill !bg-white/10 !border-white/15 !text-white mono !text-[11px]">
             {creditCards.length} cards
@@ -313,7 +313,7 @@ export default function CreditCardManagement({
           {creditCards.length === 0 ? (
             <div className="empty">
               <p className="text-sm font-medium">No credit cards on record</p>
-              <p className="text-xs mt-1 text-[var(--ink-3)]">Add one in Cash & Cards.</p>
+              <p className="text-xs mt-1 text-[var(--ink-3)]">Add a credit card in Wallets.</p>
             </div>
           ) : (
             creditCards.map((c) => {

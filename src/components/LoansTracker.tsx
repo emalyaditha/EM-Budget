@@ -238,8 +238,8 @@ export default function LoansTracker({
         <div className="flex flex-col sm:flex-row justify-between gap-4 relative z-10">
           <div>
             <p className="eyebrow !text-white/60">Receivables</p>
-            <h2 className="text-[22px] font-bold tracking-tight mt-1 text-white">Loans given</h2>
-            <p className="text-[13px] mt-1 text-white/60">Capital lent · settlements · ledger history.</p>
+            <h2 className="text-[22px] font-bold tracking-tight mt-1 text-white">Repayment summary</h2>
+            <p className="text-[13px] mt-1 text-white/60">Review outstanding balances and payments received.</p>
           </div>
           <button
             onClick={() => setIsGivingLoan(!isGivingLoan)}

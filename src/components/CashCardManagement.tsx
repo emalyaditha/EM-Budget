@@ -17,6 +17,8 @@ import { todayLocal } from '../utils';
 import { formatMoney } from '../lib/money';
 
 interface CashCardManagementProps {
+  action?: 'card' | 'transfer' | null;
+  clearAction?: (value: null) => void;
   cashAccounts: CashAccount[];
   cards: BankCard[];
   onAddCashAccount: (name: string, balance: number) => void;
@@ -255,6 +257,8 @@ function InteractiveBankCard({
 }
 
 export default function CashCardManagement({
+  action,
+  clearAction,
   cashAccounts,
   cards,
   onAddCashAccount,
@@ -273,6 +277,20 @@ export default function CashCardManagement({
   const [cashErrors, setCashErrors] = useState<Record<string, string>>({});
   const [cashSubmitted, setCashSubmitted] = useState(false);
   const [isAddingCard, setIsAddingCard] = useState(false);
+  React.useEffect(() => {
+    if (!action) return;
+    if (action === 'card') setIsAddingCard(true);
+    const frame = requestAnimationFrame(() => {
+      document
+        .getElementById(action === 'card' ? 'wallet-cards' : 'transfer-capital')
+        ?.scrollIntoView({
+          block: 'start',
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        });
+      clearAction?.(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [action, clearAction]);
   const [cardName, setCardName] = useState('');
   const [bankName, setBankName] = useState('');
   const [cardType, setCardType] = useState<'Debit' | 'Credit'>('Debit');
@@ -543,18 +561,15 @@ export default function CashCardManagement({
       <div className="gradient-card hero-blue p-6 md:p-8 overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 relative z-10">
           <div>
-            <span className="eyebrow !text-white/60">Vault — Cash in hand</span>
+            <span className="eyebrow !text-white/60">Cash balance</span>
             <div className="mono text-[32px] md:text-[40px] font-bold tracking-tight text-white mt-1 tabular-nums">
               {currency}
               {vaultTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             <p className="text-[13px] text-white/60 mt-1">
-              {cashAccounts.length} {cashAccounts.length === 1 ? 'account' : 'accounts'} • Physical holdings
+              {cashAccounts.length} {cashAccounts.length === 1 ? 'account' : 'accounts'}
             </p>
           </div>
-          <span className="pill !bg-white/10 !border-white/15 !text-white mono !text-[10px] tracking-widest">
-            ● Live ledger
-          </span>
         </div>
       </div>
 
@@ -565,7 +580,7 @@ export default function CashCardManagement({
             <Wallet size={14} />
           </div>
           <div>
-            <h3 className="text-[13px] font-bold tracking-tight text-[var(--ink)]">Cash in Hand</h3>
+            <h3 className="text-[13px] font-bold tracking-tight text-[var(--ink)]">Cash wallets</h3>
             <p className="eyebrow normal-case tracking-normal font-medium">Physical wallets & safes</p>
           </div>
         </div>
@@ -686,7 +701,7 @@ export default function CashCardManagement({
         )}
 
         <form onSubmit={handleCreateCash} className="mt-6 pt-5 border-t border-[var(--line)] flex flex-col gap-4">
-          <span className="eyebrow">Record new cash holding</span>
+          <span className="eyebrow">New wallet</span>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="flex flex-col gap-1.5">
               <label className="eyebrow normal-case tracking-normal">Wallet name</label>
@@ -704,7 +719,7 @@ export default function CashCardManagement({
               {cashErrors.name && <span className="text-[11px] text-[var(--danger)] mono">{cashErrors.name}</span>}
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="eyebrow normal-case tracking-normal">Starting sum ({currency})</label>
+              <label className="eyebrow normal-case tracking-normal">Opening balance ({currency})</label>
               <input
                 ref={cashBalanceInputRef}
                 type="number"
@@ -723,20 +738,20 @@ export default function CashCardManagement({
           </div>
           <button type="submit" className="btn-primary w-full flex items-center justify-center gap-2">
             <Plus size={14} />
-            Add holdings account
+            Add wallet
           </button>
         </form>
       </section>
 
       {/* Cards */}
-      <section className="card p-5 md:p-7">
+      <section id="wallet-cards" className="card p-5 md:p-7">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[var(--line)]">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-full border border-[var(--line)] bg-[var(--surface-2)] flex items-center justify-center text-[var(--ink-2)]">
               <CreditCard size={14} />
             </div>
             <div>
-              <h3 className="text-[13px] font-bold tracking-tight text-[var(--ink)]">Debit & Credit Cards</h3>
+              <h3 className="text-[13px] font-bold tracking-tight text-[var(--ink)]">Bank cards</h3>
               <p className="eyebrow normal-case tracking-normal font-medium">Bank cards & lines of credit</p>
             </div>
           </div>
@@ -754,7 +769,7 @@ export default function CashCardManagement({
             className="mt-5 p-5 rounded-[16px] border border-[var(--line)] bg-[var(--surface-2)] space-y-4"
           >
             <div className="flex justify-between items-center pb-3 border-b border-[var(--line)]">
-              <span className="eyebrow">Issue card</span>
+              <span className="eyebrow">Card details</span>
               <button
                 type="button"
                 onClick={() => setIsAddingCard(false)}

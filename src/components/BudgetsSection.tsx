@@ -70,419 +70,414 @@ export default function BudgetsSection({
   return (
     <div className="space-y-6" id="budgets-ledger-suite">
       {/* Outer pin card — same luxury as Goals: rounded 24, dark ledger via tokens */}
-      <div className="card p-6 rounded-[24px] flex flex-col gap-5">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-[22px] font-bold tracking-tight leading-none">Budgets</h2>
-            <p className="mono text-[11px] mt-2" style={{ color: 'var(--ink-2)' }}>
-              {budgets.length > 0
-                ? `${percentSpent}% spent · ${currency}${totalSpent.toLocaleString()} / ${currency}${totalBudgeted.toLocaleString()} · ${daysRemaining} days remaining`
-                : 'Define monthly envelopes by category — pastel style replicates the Financial report of the pin.'}
-            </p>
-          </div>
-          {budgets.length > 0 && onClearAllBudgets && (
-            <button
-              onClick={() => {
-                if (showClearConfirm) {
-                  onClearAllBudgets();
-                  setShowClearConfirm(false);
-                } else {
-                  setShowClearConfirm(true);
-                  setTimeout(() => setShowClearConfirm(false), 3500);
+      <div className="planner">
+        <div className="planner-tools">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[22px] font-bold tracking-tight leading-none">Monthly limits</h2>
+              <p className="mono text-[11px] mt-2" style={{ color: 'var(--ink-2)' }}>
+                {budgets.length > 0
+                  ? `${percentSpent}% spent · ${currency}${totalSpent.toLocaleString()} / ${currency}${totalBudgeted.toLocaleString()} · ${daysRemaining} ${daysRemaining === 1 ? 'day' : 'days'} remaining`
+                  : 'Set a monthly spending limit for each category.'}
+              </p>
+            </div>
+            {budgets.length > 0 && onClearAllBudgets && (
+              <button
+                onClick={() => {
+                  if (showClearConfirm) {
+                    onClearAllBudgets();
+                    setShowClearConfirm(false);
+                  } else {
+                    setShowClearConfirm(true);
+                    setTimeout(() => setShowClearConfirm(false), 3500);
+                  }
+                }}
+                className="btn-ghost !py-1.5 !px-3 text-[11px] shrink-0"
+                style={
+                  showClearConfirm
+                    ? { borderColor: 'var(--danger)', color: 'var(--danger)', background: 'var(--danger-bg)' }
+                    : undefined
                 }
-              }}
-              className="btn-ghost !py-1.5 !px-3 text-[11px] shrink-0"
-              style={
-                showClearConfirm
-                  ? { borderColor: 'var(--danger)', color: 'var(--danger)', background: 'var(--danger-bg)' }
-                  : undefined
-              }
-            >
-              <span className="inline-flex items-center gap-1">
-                <Trash2 size={11} />
-                {showClearConfirm ? 'Confirm' : 'Clear All'}
-              </span>
-            </button>
-          )}
-        </div>
-
-        {/* Overview pastel bar — homage to pin's Financial report */}
-        {budgets.length > 0 && (
-          <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[16px] p-4 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <span className="eyebrow !text-[9px]">Resumen del mes</span>
-              <span className="mono text-[11px] font-bold">{percentSpent}%</span>
-            </div>
-            <div className="h-3 rounded-full bg-[var(--surface-3)] overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all duration-700"
-                style={{ width: `${Math.min(100, percentSpent)}%`, background: 'var(--ink)' }}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <p className="eyebrow">Presupuestado</p>
-                <p className="mono text-[11px] font-bold mt-1">
-                  {currency}
-                  {totalBudgeted.toLocaleString()}
-                </p>
-              </div>
-              <div>
-                <p className="eyebrow">Safe per day</p>
-                <p className="mono text-[11px] font-bold mt-1">
-                  {currency}
-                  {Math.max(0, Math.round((totalBudgeted - totalSpent) / (daysRemaining || 1))).toLocaleString()}/d
-                </p>
-              </div>
-            </div>
+              >
+                <span className="inline-flex items-center gap-1">
+                  <Trash2 size={11} />
+                  {showClearConfirm ? 'Confirm' : 'Clear All'}
+                </span>
+              </button>
+            )}
           </div>
-        )}
 
-        {/* Nueva envelope — same mw-nueva gradient + dark + button as Goals */}
-        <div className="mw-nueva p-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[14px] font-bold leading-none" style={{ color: '#0A0A0C' }}>
-              Add New Envelope
-            </p>
-            <p className="text-[12px] mt-1 leading-none" style={{ color: 'rgba(10,10,12,0.55)' }}>
-              Create an envelope per category
-            </p>
-          </div>
-          <button
-            aria-label="Add New Envelope"
-            onClick={() => setIsAddInlineOpen((v) => !v)}
-            className="w-10 h-10 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] grid place-items-center shrink-0 hover:scale-[1.04] active:scale-[0.98] transition-transform shadow-sm"
-          >
-            <Plus size={18} strokeWidth={2.5} />
-          </button>
-        </div>
-
-        <AnimatePresence>
-          {isAddInlineOpen && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              className="overflow-hidden"
-            >
-              <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[16px] p-4 flex flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <p className="eyebrow !text-[9px]">Nuevo sobre</p>
-                  <button
-                    onClick={() => setIsAddInlineOpen(false)}
-                    className="w-7 h-7 rounded-full grid place-items-center"
-                    style={{ border: '1px solid var(--line)', color: 'var(--ink-2)' }}
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-                <div>
-                  <label className="eyebrow block mb-1.5 !text-[9px]">Category</label>
-                  <select
-                    value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value as CategoryExpense)}
-                    className="input"
-                  >
-                    <option value="Food">Food / Dining</option>
-                    <option value="Transport">Transport</option>
-                    <option value="Entertainment">Entertainment</option>
-                    <option value="Shopping">Shopping</option>
-                    <option value="Utilities">Utilities</option>
-                    <option value="Rent">Rent</option>
-                    <option value="Medical">Medical</option>
-                    <option value="Education">Education</option>
-                    <option value="Insurance">Insurance</option>
-                    <option value="Loan">Loan</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="eyebrow block mb-1.5 !text-[9px]">Icono</label>
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {availableIcons.map((ico) => (
-                      <button
-                        key={ico}
-                        onClick={() => setNewIcon(ico)}
-                        className="h-10 rounded-xl grid place-items-center text-lg"
-                        style={{
-                          border: `1px solid ${newIcon === ico ? 'var(--ink)' : 'var(--line)'}`,
-                          background: newIcon === ico ? 'var(--surface-3)' : 'var(--surface)',
-                        }}
-                      >
-                        {ico}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <label className="eyebrow block mb-1.5 !text-[9px]">Limit ({currency})</label>
-                  <input
-                    type="number"
-                    value={newLimit}
-                    onChange={(e) => setNewLimit(e.target.value)}
-                    className="input mono"
-                    placeholder="e.g. 500"
-                  />
-                </div>
-                <div className="flex justify-end gap-2 pt-1">
-                  <button onClick={() => setIsAddInlineOpen(false)} className="btn-ghost !py-2 !px-4 text-[12px]">
-                    Cancel
-                  </button>
-                  <button onClick={handleCreateBudget} className="btn-primary !py-2 !px-5 text-[12px]">
-                    Create sobre
-                  </button>
-                </div>
-                <button
-                  onClick={() => setIsAddModalOpen(true)}
-                  className="mono text-[11px] underline underline-offset-2 text-center"
-                  style={{ color: 'var(--ink-3)' }}
-                >
-                  Open classic modal
-                </button>
+          {/* Overview pastel bar — homage to pin's Financial report */}
+          {budgets.length > 0 && (
+            <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[16px] p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <span className="eyebrow !text-[9px]">This month</span>
+                <span className="mono text-[11px] font-bold">{percentSpent}%</span>
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Envelope list eyebrow */}
-        <div className="flex items-center justify-between pt-1">
-          <p className="eyebrow">Envelope list</p>
-          <span className="mono text-[11px]" style={{ color: 'var(--ink-3)' }}>
-            {budgets.length} sobres
-          </span>
-        </div>
-
-        {budgets.length === 0 ? (
-          <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[16px] p-8 text-center">
-            <p className="mono text-[13px] font-bold">No envelopes yet</p>
-            <p className="mono text-[11px] mt-1" style={{ color: 'var(--ink-2)' }}>
-              Tap “Add New Envelope” to create your first pastel envelope.
-            </p>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {budgets.map((budget) => {
-              const ratio = budget.spent / budget.limit;
-              const isOver = ratio > 1;
-              const pct = Math.min(100, Math.round(ratio * 100));
-              const expanded = expandedId === budget.id;
-              const isSelected = selectedBudgetId === budget.id;
-              return (
+              <div className="h-3 rounded-full bg-[var(--surface-3)] overflow-hidden">
                 <div
-                  key={budget.id}
-                  className="bg-[var(--surface-2)] border rounded-[var(--r-md)] p-4 flex flex-col gap-3"
-                  style={{ borderColor: isSelected ? 'var(--ink)' : 'var(--line)' }}
-                >
-                  {/* Title row — mono bold + More details + icon */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-8 h-8 rounded-full grid place-items-center text-[15px] shrink-0"
-                        style={{ border: '1px solid var(--line)', background: 'var(--surface)' }}
-                      >
-                        {budget.icon}
-                      </span>
-                      <h4 className="mono text-[13px] font-bold leading-tight truncate">{budget.category}</h4>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        onClick={() => setExpandedId(expanded ? null : budget.id)}
-                        className="text-[11px] font-medium underline underline-offset-2"
-                        style={{ color: 'var(--ink-2)' }}
-                      >
-                        {expanded ? 'Hide' : 'More details'}
-                      </button>
-                      <button
-                        onClick={() => handleOpenEdit(budget)}
-                        className="w-7 h-7 rounded-full grid place-items-center"
-                        style={{ border: '1px solid var(--line)', background: 'var(--surface)' }}
-                      >
-                        <Edit2 size={11} />
-                      </button>
-                      {onRemoveBudget && (
+                  className="h-full rounded-full transition-all duration-700"
+                  style={{ width: `${Math.min(100, percentSpent)}%`, background: 'var(--ink)' }}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <p className="eyebrow">Budgeted</p>
+                  <p className="mono text-[11px] font-bold mt-1">
+                    {currency}
+                    {totalBudgeted.toLocaleString()}
+                  </p>
+                </div>
+                <div>
+                  <p className="eyebrow">Safe per day</p>
+                  <p className="mono text-[11px] font-bold mt-1">
+                    {currency}
+                    {Math.max(0, Math.round((totalBudgeted - totalSpent) / (daysRemaining || 1))).toLocaleString()}/d
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Nueva envelope — same mw-nueva gradient + dark + button as Goals */}
+          <button
+            className="btn-primary new-plan"
+            aria-expanded={isAddInlineOpen}
+            onClick={() => setIsAddInlineOpen((v) => !v)}
+          >
+            <Plus size={18} />
+            {isAddInlineOpen ? 'Close form' : 'New envelope'}
+          </button>
+          <AnimatePresence>
+            {isAddInlineOpen && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                className="overflow-hidden"
+              >
+                <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[16px] p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <p className="eyebrow !text-[9px]">New envelope</p>
+                    <button
+                      onClick={() => setIsAddInlineOpen(false)}
+                      className="w-7 h-7 rounded-full grid place-items-center"
+                      style={{ border: '1px solid var(--line)', color: 'var(--ink-2)' }}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                  <div>
+                    <label className="eyebrow block mb-1.5 !text-[9px]">Category</label>
+                    <select
+                      value={newCategory}
+                      onChange={(e) => setNewCategory(e.target.value as CategoryExpense)}
+                      className="input"
+                    >
+                      <option value="Food">Food / Dining</option>
+                      <option value="Transport">Transport</option>
+                      <option value="Entertainment">Entertainment</option>
+                      <option value="Shopping">Shopping</option>
+                      <option value="Utilities">Utilities</option>
+                      <option value="Rent">Rent</option>
+                      <option value="Medical">Medical</option>
+                      <option value="Education">Education</option>
+                      <option value="Insurance">Insurance</option>
+                      <option value="Loan">Loan</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="eyebrow block mb-1.5 !text-[9px]">Icon</label>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {availableIcons.map((ico) => (
                         <button
-                          onClick={() => {
-                            if (deleteConfirmId === budget.id) {
-                              onRemoveBudget(budget.id);
-                              setDeleteConfirmId(null);
-                            } else {
-                              setDeleteConfirmId(budget.id);
-                              setTimeout(() => setDeleteConfirmId((c) => (c === budget.id ? null : c)), 3500);
-                            }
-                          }}
-                          className="w-7 h-7 rounded-full grid place-items-center"
+                          key={ico}
+                          onClick={() => setNewIcon(ico)}
+                          className="h-10 rounded-xl grid place-items-center text-lg"
                           style={{
-                            border: '1px solid var(--line)',
-                            background: deleteConfirmId === budget.id ? 'var(--danger-bg)' : 'var(--surface)',
-                            color: deleteConfirmId === budget.id ? 'var(--danger)' : undefined,
+                            border: `1px solid ${newIcon === ico ? 'var(--ink)' : 'var(--line)'}`,
+                            background: newIcon === ico ? 'var(--surface-3)' : 'var(--surface)',
                           }}
                         >
-                          <Trash2 size={11} />
+                          {ico}
                         </button>
-                      )}
+                      ))}
                     </div>
                   </div>
+                  <div>
+                    <label className="eyebrow block mb-1.5 !text-[9px]">Limit ({currency})</label>
+                    <input
+                      type="number"
+                      value={newLimit}
+                      onChange={(e) => setNewLimit(e.target.value)}
+                      className="input mono"
+                      placeholder="e.g. 500"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button onClick={() => setIsAddInlineOpen(false)} className="btn-ghost !py-2 !px-4 text-[12px]">
+                      Cancel
+                    </button>
+                    <button onClick={handleCreateBudget} className="btn-primary !py-2 !px-5 text-[12px]">
+                      Create envelope
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => setIsAddModalOpen(true)}
+                    className="mono text-[11px] underline underline-offset-2 text-center"
+                    style={{ color: 'var(--ink-3)' }}
+                  >
+                    Open in a dialog
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+        <div className="planner-book">
+          <div className="flex items-center justify-between pt-1">
+            <p className="eyebrow">Category limits</p>
+            <span className="mono text-[11px]" style={{ color: 'var(--ink-3)' }}>
+              {budgets.length} {budgets.length === 1 ? 'envelope' : 'envelopes'}
+            </span>
+          </div>
 
-                  {/* Ring + thick bar — safe / warning / over states */}
-                  <div className="flex items-center gap-3.5">
-                    <ProgressRing percent={pct} size={56} tone={toneForPercent(pct)} label={`${pct}%`} />
-                    <div className="flex-1 min-w-0 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="eyebrow !text-[9px] !tracking-[0.14em]">Progress</span>
+          {budgets.length === 0 ? (
+            <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[16px] p-8 text-center">
+              <p className="mono text-[13px] font-bold">No envelopes yet</p>
+              <p className="mono text-[11px] mt-1" style={{ color: 'var(--ink-2)' }}>
+                Start with a category like groceries or transport.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {budgets.map((budget) => {
+                const ratio = budget.spent / budget.limit;
+                const isOver = ratio > 1;
+                const pct = Math.min(100, Math.round(ratio * 100));
+                const expanded = expandedId === budget.id;
+                const isSelected = selectedBudgetId === budget.id;
+                return (
+                  <div
+                    key={budget.id}
+                    className="bg-[var(--surface-2)] border rounded-[var(--r-md)] p-4 flex flex-col gap-3"
+                    style={{ borderColor: isSelected ? 'var(--ink)' : 'var(--line)' }}
+                  >
+                    {/* Title row — mono bold + More details + icon */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <span
-                          className="mono text-[11px] font-bold"
+                          className="w-8 h-8 rounded-full grid place-items-center text-[15px] shrink-0"
+                          style={{ border: '1px solid var(--line)', background: 'var(--surface)' }}
+                        >
+                          {budget.icon}
+                        </span>
+                        <h4 className="mono text-[13px] font-bold leading-tight truncate">{budget.category}</h4>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => setExpandedId(expanded ? null : budget.id)}
+                          className="text-[11px] font-medium underline underline-offset-2"
+                          style={{ color: 'var(--ink-2)' }}
+                        >
+                          {expanded ? 'Hide' : 'More details'}
+                        </button>
+                        <button
+                          onClick={() => handleOpenEdit(budget)}
+                          className="w-7 h-7 rounded-full grid place-items-center"
+                          style={{ border: '1px solid var(--line)', background: 'var(--surface)' }}
+                        >
+                          <Edit2 size={11} />
+                        </button>
+                        {onRemoveBudget && (
+                          <button
+                            onClick={() => {
+                              if (deleteConfirmId === budget.id) {
+                                onRemoveBudget(budget.id);
+                                setDeleteConfirmId(null);
+                              } else {
+                                setDeleteConfirmId(budget.id);
+                                setTimeout(() => setDeleteConfirmId((c) => (c === budget.id ? null : c)), 3500);
+                              }
+                            }}
+                            className="w-7 h-7 rounded-full grid place-items-center"
+                            style={{
+                              border: '1px solid var(--line)',
+                              background: deleteConfirmId === budget.id ? 'var(--danger-bg)' : 'var(--surface)',
+                              color: deleteConfirmId === budget.id ? 'var(--danger)' : undefined,
+                            }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Ring + thick bar — safe / warning / over states */}
+                    <div className="flex items-center gap-3.5">
+                      <ProgressRing percent={pct} size={56} tone={toneForPercent(pct)} label={`${pct}%`} />
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="eyebrow !text-[9px] !tracking-[0.14em]">Progress</span>
+                          <span
+                            className="mono text-[11px] font-bold"
+                            style={{ color: isOver ? 'var(--danger)' : 'var(--ink)' }}
+                          >
+                            {pct}%
+                          </span>
+                        </div>
+                        <ProgressBarThick percent={pct} tone={toneForPercent(pct)} />
+                      </div>
+                    </div>
+
+                    {/* 3 cols — Limit / Spent / Remaining (mono 11px) */}
+                    <div className="grid grid-cols-3 gap-2 min-w-0">
+                      <div className="min-w-0">
+                        <p className="eyebrow !tracking-[0.12em]">Limit</p>
+                        <p
+                          className="mono text-[11px] font-bold mt-1 leading-none truncate tabular-nums"
+                          title={`${currency}${budget.limit.toLocaleString()}`}
+                        >
+                          {currency}
+                          {budget.limit.toLocaleString()}
+                        </p>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="eyebrow !tracking-[0.12em]">Spent</p>
+                        <p
+                          className="mono text-[11px] font-bold mt-1 leading-none truncate tabular-nums"
                           style={{ color: isOver ? 'var(--danger)' : 'var(--ink)' }}
                         >
-                          {pct}%
-                        </span>
+                          {currency}
+                          {budget.spent.toLocaleString()}
+                        </p>
                       </div>
-                      <ProgressBarThick percent={pct} tone={toneForPercent(pct)} />
+                      <div>
+                        <p className="eyebrow !tracking-[0.12em]">Remaining</p>
+                        <p className="mono text-[11px] font-bold mt-1 leading-none">
+                          {currency}
+                          {Math.max(0, budget.limit - budget.spent).toLocaleString()}
+                        </p>
+                      </div>
                     </div>
-                  </div>
 
-                  {/* 3 cols — Limit / Spent / Remaining (mono 11px) */}
-                  <div className="grid grid-cols-3 gap-2 min-w-0">
-                    <div className="min-w-0">
-                      <p className="eyebrow !tracking-[0.12em]">Limit</p>
+                    {isOver && (
                       <p
-                        className="mono text-[11px] font-bold mt-1 leading-none truncate tabular-nums"
-                        title={`${currency}${budget.limit.toLocaleString()}`}
+                        className="mono text-[10px] leading-relaxed px-2.5 py-1.5 rounded-full"
+                        style={{
+                          background: 'var(--danger-bg)',
+                          color: 'var(--danger)',
+                          border: '1px solid var(--line)',
+                        }}
                       >
-                        {currency}
-                        {budget.limit.toLocaleString()}
+                        Exceeded by {currency}
+                        {(budget.spent - budget.limit).toLocaleString()} — adjust the limit.
                       </p>
-                    </div>
-                    <div className="min-w-0">
-                      <p className="eyebrow !tracking-[0.12em]">Spent</p>
-                      <p
-                        className="mono text-[11px] font-bold mt-1 leading-none truncate tabular-nums"
-                        style={{ color: isOver ? 'var(--danger)' : 'var(--ink)' }}
-                      >
-                        {currency}
-                        {budget.spent.toLocaleString()}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="eyebrow !tracking-[0.12em]">Remaining</p>
-                      <p className="mono text-[11px] font-bold mt-1 leading-none">
-                        {currency}
-                        {Math.max(0, budget.limit - budget.spent).toLocaleString()}
-                      </p>
-                    </div>
-                  </div>
-
-                  {isOver && (
-                    <p
-                      className="mono text-[10px] leading-relaxed px-2.5 py-1.5 rounded-full"
-                      style={{
-                        background: 'var(--danger-bg)',
-                        color: 'var(--danger)',
-                        border: '1px solid var(--line)',
-                      }}
-                    >
-                      Exceeded by {currency}
-                      {(budget.spent - budget.limit).toLocaleString()} — adjust the limit.
-                    </p>
-                  )}
-
-                  {/* Expanded — ledger lines like Financial report */}
-                  <AnimatePresence>
-                    {expanded && (
-                      <motion.div
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        className="overflow-hidden"
-                      >
-                        <div className="pt-3 mt-1 flex flex-col gap-3" style={{ borderTop: '1px solid var(--line)' }}>
-                          <div className="flex items-center gap-2">
-                            <button
-                              onClick={() => setSelectedBudgetId(budget.id)}
-                              className="mono text-[11px] font-semibold px-3 py-1 rounded-full"
-                              style={{
-                                border: '1px solid var(--line)',
-                                background: isSelected ? 'var(--ink)' : 'var(--surface)',
-                                color: isSelected ? 'var(--accent-fg)' : 'var(--ink)',
-                              }}
-                            >
-                              {isSelected ? 'Selected' : 'View ledger'}
-                            </button>
-                            <span className="mono text-[10px]" style={{ color: 'var(--ink-3)' }}>
-                              {budget.subBreakdown?.length ?? 0} entries
-                            </span>
-                          </div>
-
-                          {selectedBudgetId === budget.id && selectedBudget && (
-                            <div
-                              className="rounded-[12px] border p-3 flex flex-col gap-2"
-                              style={{ borderColor: 'var(--line)', background: 'var(--surface)' }}
-                            >
-                              <div className="grid grid-cols-2 gap-2">
-                                <div
-                                  className="rounded-[10px] border p-2.5"
-                                  style={{ borderColor: 'var(--line)', background: 'var(--surface-2)' }}
-                                >
-                                  <p className="eyebrow">Allocation</p>
-                                  <p className="mono text-[12px] font-bold mt-1">
-                                    {currency}
-                                    {selectedBudget.limit.toLocaleString()}
-                                  </p>
-                                </div>
-                                <div
-                                  className="rounded-[10px] border p-2.5"
-                                  style={{ borderColor: 'var(--line)', background: 'var(--surface-2)' }}
-                                >
-                                  <p className="eyebrow">Spent</p>
-                                  <p className="mono text-[12px] font-bold mt-1">
-                                    {currency}
-                                    {selectedBudget.spent.toLocaleString()}
-                                  </p>
-                                </div>
-                              </div>
-                              <p className="eyebrow mt-1">Entries</p>
-                              <div className="divide-y" style={{ borderTop: '1px solid var(--line)' }}>
-                                {selectedBudget.subBreakdown?.length ? (
-                                  selectedBudget.subBreakdown.map((item, i) => (
-                                    <div key={i} className="flex justify-between items-center py-2.5 gap-3">
-                                      <div className="min-w-0">
-                                        <p className="text-[12px] font-medium truncate">{item.name}</p>
-                                        <p className="mono text-[10px]" style={{ color: 'var(--ink-3)' }}>
-                                          {Math.round((item.spent / (selectedBudget.limit || 1)) * 100)}% del sobre
-                                        </p>
-                                      </div>
-                                      <span className="mono text-[11px] font-bold shrink-0">
-                                        {currency}
-                                        {item.spent.toLocaleString()}
-                                      </span>
-                                    </div>
-                                  ))
-                                ) : (
-                                  <div className="py-6 text-center mono text-[11px]" style={{ color: 'var(--ink-3)' }}>
-                                    No entries yet.
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          )}
-
-                          {!isOver && (
-                            <p className="mono text-[10px] leading-relaxed" style={{ color: 'var(--ink-3)' }}>
-                              Healthy pace · {daysRemaining} days remaining · projected remainder {currency}
-                              {(budget.limit - budget.spent).toLocaleString()}.
-                            </p>
-                          )}
-                        </div>
-                      </motion.div>
                     )}
-                  </AnimatePresence>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
 
+                    {/* Expanded — ledger lines like Financial report */}
+                    <AnimatePresence>
+                      {expanded && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          className="overflow-hidden"
+                        >
+                          <div className="pt-3 mt-1 flex flex-col gap-3" style={{ borderTop: '1px solid var(--line)' }}>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => setSelectedBudgetId(budget.id)}
+                                className="mono text-[11px] font-semibold px-3 py-1 rounded-full"
+                                style={{
+                                  border: '1px solid var(--line)',
+                                  background: isSelected ? 'var(--ink)' : 'var(--surface)',
+                                  color: isSelected ? 'var(--accent-fg)' : 'var(--ink)',
+                                }}
+                              >
+                                {isSelected ? 'Selected' : 'View ledger'}
+                              </button>
+                              <span className="mono text-[10px]" style={{ color: 'var(--ink-3)' }}>
+                                {budget.subBreakdown?.length ?? 0} entries
+                              </span>
+                            </div>
+
+                            {selectedBudgetId === budget.id && selectedBudget && (
+                              <div
+                                className="rounded-[12px] border p-3 flex flex-col gap-2"
+                                style={{ borderColor: 'var(--line)', background: 'var(--surface)' }}
+                              >
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div
+                                    className="rounded-[10px] border p-2.5"
+                                    style={{ borderColor: 'var(--line)', background: 'var(--surface-2)' }}
+                                  >
+                                    <p className="eyebrow">Allocation</p>
+                                    <p className="mono text-[12px] font-bold mt-1">
+                                      {currency}
+                                      {selectedBudget.limit.toLocaleString()}
+                                    </p>
+                                  </div>
+                                  <div
+                                    className="rounded-[10px] border p-2.5"
+                                    style={{ borderColor: 'var(--line)', background: 'var(--surface-2)' }}
+                                  >
+                                    <p className="eyebrow">Spent</p>
+                                    <p className="mono text-[12px] font-bold mt-1">
+                                      {currency}
+                                      {selectedBudget.spent.toLocaleString()}
+                                    </p>
+                                  </div>
+                                </div>
+                                <p className="eyebrow mt-1">Entries</p>
+                                <div className="divide-y" style={{ borderTop: '1px solid var(--line)' }}>
+                                  {selectedBudget.subBreakdown?.length ? (
+                                    selectedBudget.subBreakdown.map((item, i) => (
+                                      <div key={i} className="flex justify-between items-center py-2.5 gap-3">
+                                        <div className="min-w-0">
+                                          <p className="text-[12px] font-medium truncate">{item.name}</p>
+                                          <p className="mono text-[10px]" style={{ color: 'var(--ink-3)' }}>
+                                            {Math.round((item.spent / (selectedBudget.limit || 1)) * 100)}% of limit
+                                          </p>
+                                        </div>
+                                        <span className="mono text-[11px] font-bold shrink-0">
+                                          {currency}
+                                          {item.spent.toLocaleString()}
+                                        </span>
+                                      </div>
+                                    ))
+                                  ) : (
+                                    <div
+                                      className="py-6 text-center mono text-[11px]"
+                                      style={{ color: 'var(--ink-3)' }}
+                                    >
+                                      No entries yet.
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {!isOver && (
+                              <p className="mono text-[10px] leading-relaxed" style={{ color: 'var(--ink-3)' }}>
+                                Healthy pace · {daysRemaining} {daysRemaining === 1 ? 'day' : 'days'} remaining ·
+                                projected remainder {currency}
+                                {(budget.limit - budget.spent).toLocaleString()}.
+                              </p>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
       {/* Edit modal — .input + btn-primary */}
       <AnimatePresence>
         {isEditModalOpen && (
@@ -551,8 +546,8 @@ export default function BudgetsSection({
               >
                 <X size={13} />
               </button>
-              <p className="eyebrow">Nuevo sobre</p>
-              <h3 className="text-[15px] font-bold mt-1">Create sobre</h3>
+              <p className="eyebrow">New envelope</p>
+              <h3 className="text-[15px] font-bold mt-1">Create envelope</h3>
               <div className="mt-5 space-y-4">
                 <div>
                   <label className="eyebrow block mb-2">Category</label>
@@ -575,7 +570,7 @@ export default function BudgetsSection({
                   </select>
                 </div>
                 <div>
-                  <label className="eyebrow block mb-2">Icono</label>
+                  <label className="eyebrow block mb-2">Icon</label>
                   <div className="grid grid-cols-5 gap-1.5">
                     {availableIcons.map((ico) => (
                       <button

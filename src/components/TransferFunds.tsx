@@ -137,25 +137,10 @@ export default function TransferFunds({ cashAccounts, cards, currency, onTransfe
 
   return (
     <form onSubmit={handleTransfer} className="space-y-4" id="transfer-capital">
-      {/* Mitchell gradient card — source/dest header */}
-      <div className="gradient-card hero-emerald p-6 md:p-7 overflow-hidden">
-        <div className="flex items-start justify-between gap-4 relative z-10">
-          <div>
-            <p className="eyebrow !text-white/60">Transfer · Wise-like</p>
-            <h3 className="text-[16px] font-bold tracking-tight mt-1 flex items-center gap-2 text-white">
-              <span className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] grid place-items-center">
-                <ArrowRightLeft size={13} />
-              </span>
-              Transfer Capital
-            </h3>
-            <p className="text-[12.5px] text-white/60 mt-1">Move funds instantly between accounts — zero friction.</p>
-          </div>
-          <span className="hidden sm:inline-flex pill !bg-white/10 !border-white/15 !text-white mono !text-[10px] tracking-widest">
-            INSTANT
-          </span>
-        </div>
-        <div className="rainbow-bar mt-5 relative z-10 opacity-80" />
-      </div>
+      <h2 className="transfer-title">
+        <ArrowRightLeft size={20} />
+        Transfer money
+      </h2>
       <div className="card p-6 md:p-7 space-y-6">
         <div className="grid grid-cols-1 md:grid-cols-[1fr_48px_1fr] items-end gap-3">
           <div className="space-y-1.5">
