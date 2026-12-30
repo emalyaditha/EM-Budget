@@ -125,45 +125,69 @@ export default function EmailLogin({ onUnlocked }: EmailLoginProps) {
     handleGoogleCredentialRef.current = handleGoogleCredential;
   }, [handleGoogleCredential]);
 
+  const [googleAttempt, setGoogleAttempt] = useState(0);
+  const [googleStatus, setGoogleStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+
   useEffect(() => {
-    if (!googleClientId || step !== 'enter-email') return;
+    const container = gsiButtonRef.current;
+    if (!googleClientId || step !== 'enter-email' || !container) return;
+    let script = document.getElementById(GSI_SCRIPT_ID) as HTMLScriptElement | null;
+    let active = true;
+    setGoogleStatus('loading');
+    const fail = () => {
+      if (!active) return;
+      active = false;
+      container.replaceChildren();
+      if (!window.google?.accounts?.id) script?.remove();
+      setGoogleStatus('failed');
+    };
+    const timer = window.setTimeout(fail, 12000);
     const setup = () => {
-      const container = gsiButtonRef.current;
+      if (!active) return;
       const gsi = window.google?.accounts?.id;
-      if (!container || !gsi) return;
-      gsi.initialize({
-        client_id: googleClientId,
-        locale: 'en',
-        callback: (response) => {
-          if (response.credential) void handleGoogleCredentialRef.current(response.credential);
-        },
-      });
-      if (container.childElementCount === 0) {
-        // The container is rendered invisible (opacity-0) under our own
-        // English label: Google localizes its button text by IP region and
-        // ignores locale/hl=en. Width is matched so the invisible button
-        // covers exactly the visible label.
-        const fitWidth = Math.max(200, Math.min(400, container.clientWidth || 340));
+      if (!gsi) return fail();
+      try {
+        gsi.initialize({
+          client_id: googleClientId.trim(),
+          locale: 'en',
+          callback: ({ credential }) => {
+            if (active && credential) void handleGoogleCredentialRef.current(credential);
+          },
+        });
         gsi.renderButton(container, {
           theme: 'outline',
           size: 'large',
           text: 'continue_with',
-          width: fitWidth,
+          width: Math.min(400, container.clientWidth),
           locale: 'en',
         });
+        if (!container.childElementCount) return fail();
+        window.clearTimeout(timer);
+        setGoogleStatus('ready');
+      } catch {
+        fail();
       }
     };
-    setup();
-    if (!document.getElementById(GSI_SCRIPT_ID)) {
-      const script = document.createElement('script');
-      script.id = GSI_SCRIPT_ID;
-      script.src = 'https://accounts.google.com/gsi/client';
-      script.async = true;
-      script.defer = true;
-      script.onload = setup;
-      document.head.appendChild(script);
+    if (window.google?.accounts?.id) setup();
+    else {
+      if (!script) {
+        script = document.createElement('script');
+        script.id = GSI_SCRIPT_ID;
+        script.src = 'https://accounts.google.com/gsi/client?hl=en';
+        script.async = true;
+      }
+      script.addEventListener('load', setup);
+      script.addEventListener('error', fail);
+      if (!script.isConnected) document.head.appendChild(script);
     }
-  }, [googleClientId, step]);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      script?.removeEventListener('load', setup);
+      script?.removeEventListener('error', fail);
+      container.replaceChildren();
+    };
+  }, [googleClientId, step, googleAttempt]);
 
   const getHeaders = () => {
     const config = getSupabaseConfig();
@@ -733,34 +757,22 @@ export default function EmailLogin({ onUnlocked }: EmailLoginProps) {
                 <span className="eyebrow shrink-0">or</span>
                 <div className="ledger-rule flex-1 !my-0" />
               </div>
-              {/* Google localizes its rendered button by IP region (it kept
-                  serving Sinhala despite locale/hl=en), so we show our own
-                  English label and lay the GSI iframe over it transparently —
-                  clicks still reach Google's real flow. */}
-              <div className="group relative h-10 w-full">
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2.5 rounded-lg border border-[#dadce0] bg-white text-[13px] font-medium text-[#1f1f1f] transition-colors group-hover:bg-[#f8f9fa]">
-                  <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M45.12 24.5c0-1.56-.14-3.06-.4-4.5H24v8.7h11.8c-.5 2.5-2 4.6-4.3 6v5h6.9c4-3.7 6.3-9.1 6.3-15.2z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M24 46c5.9 0 10.9-2 14.5-5.3l-6.9-5c-1.9 1.3-4.3 2.1-7.6 2.1-5.8 0-10.8-3.9-12.6-9.2H4.3v5.2C7.9 41 15.4 46 24 46z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M11.4 28.6c-.5-1.4-.7-2.9-.7-4.6s.3-3.2.7-4.6v-5.2H4.3C2.9 17.1 2 20.4 2 24s.9 6.9 2.3 9.8l7.1-5.2z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M24 10c3.3 0 6.2 1.1 8.5 3.3l6.4-6.4C35 3.4 30 1 24 1 15.4 1 7.9 6 4.3 14.2l7.1 5.2C13.2 13.9 18.2 10 24 10z"
-                    />
-                  </svg>
-                  <span>Continue with Google</span>
+              <div ref={gsiButtonRef} className="mx-auto w-full max-w-[400px] flex justify-center" />
+              {googleStatus === 'loading' && (
+                <p role="status" className="text-center text-sm">
+                  Loading Google sign-in...
+                </p>
+              )}
+              {googleStatus === 'failed' && (
+                <div role="alert" className="text-center text-sm">
+                  <p>
+                    Google sign-in could not load. Check your connection or content blocker, or continue with email.
+                  </p>
+                  <button type="button" className="btn-ghost mt-2" onClick={() => setGoogleAttempt((n) => n + 1)}>
+                    Retry Google sign-in
+                  </button>
                 </div>
-                <div ref={gsiButtonRef} className="absolute inset-0 opacity-0" />
-              </div>
+              )}
               {googleLoading && (
                 <p className="text-[11px] text-[var(--ink-3)] text-center mt-2">Completing Google sign-in…</p>
               )}
