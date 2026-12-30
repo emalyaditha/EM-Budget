@@ -37,10 +37,9 @@ EM Budget is a premium, minimalist, and mobile-oriented personal finance applica
 - **Smart Asset Transfers**: Securely transfer funds between cash containers and digital credit/debit bank cards.
 - **Snapshot-Based Net Worth**: Net worth is computed directly from current account/card/debt/loan balances, not recomputed from the transaction ledger. This is a deliberate design decision (ledger-derived recalculation is a documented follow-up).
 
-### 📸 5. Receipt OCR Scanning
+### 5. Bank SMS import
 
-- **AI-Assisted Scans**: Server-side receipt analysis via Google Gemini (`/api/gemini/analyze-image`) turns photographed receipts into structured transactions.
-- **Free On-Demand Scan**: A privacy-friendlier `tesseract.js` OCR route (`/api/ocr/free-scan`) with a bounded concurrency semaphore — overflow requests receive a clean `503 OcrBusy` instead of degrading the server.
+In Transactions, paste a single bank alert. Review the amount, merchant, bank, card and date before saving. ATM withdrawals move money to a cash wallet. The original SMS stays in the browser and is discarded on save or cancel.
 
 ---
 
@@ -78,7 +77,6 @@ During a rigorous root-cause investigation, several deep-seated middleware and t
 - **Server Engine**: Express.js (Node.js full-stack proxy), tsx dev transpiler
 - **Sync & Storage**: PostgreSQL Cloud Sync (Supabase integration client)
 - **Auth**: Email OTP via **Resend HTTP API**, Google Identity Services SSO, **WebAuthn/passkeys** (`@simplewebauthn`), bcryptjs password hashing
-- **OCR & AI**: `tesseract.js` (free scan) and `@google/genai` (Gemini receipt analysis)
 - **Observability**: Sentry (optional, via `SENTRY_DSN`), structured JSON request logging with request IDs
 - **Bundler**: Vite client build + production-compiled CommonJS server bundle driven by **esbuild**
 - **Deployment**: Vercel serverless (`api/index.js`) or Docker (`node:22-alpine`, non-root) for any container host
@@ -112,8 +110,6 @@ RESEND_FROM="EM Budget <onboarding@resend.dev>"
 GOOGLE_CLIENT_ID=
 VITE_GOOGLE_CLIENT_ID=
 
-# Receipt OCR (Gemini-powered analyze route; free scan works without it)
-GEMINI_API_KEY=your-gemini-api-key
 
 # Cloud Sync Database Configuration (Supabase / Postgres Client)
 VITE_SUPABASE_URL=https://your-supabase-project.supabase.co
@@ -181,7 +177,7 @@ npm run db:migrate   # supabase db push --linked
 
 ## 🧪 Testing & Quality
 
-- **Unit / integration**: `npm test` (Vitest; 16 client suites plus server suites for tokens, auth integration, Express hardening and the OCR semaphore) and `npm run test:coverage`.
+- **Unit / integration**: `npm test` (Vitest; 16 client suites plus server suites for tokens, auth integration, Express hardening and SMS parsing) and `npm run test:coverage`.
 - **End-to-end**: `npm run e2e` (Playwright, Chromium) covering OTP auth flows, multi-account data isolation, core dashboard mounting, and focus-trap/print accessibility smoke tests.
 - **Linting & types**: `npm run lint` (ESLint with react-hooks/a11y rules at zero warnings, plus `tsc --noEmit`).
 

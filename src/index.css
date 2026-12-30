@@ -1218,7 +1218,7 @@ main .rainbow-bar {
 .auth-content h1,
 .quick-fields,
 .first-wallet,
-.scan-disclosure[open] > :last-child,
+.sms-disclosure[open] > :last-child,
 #inflows-outflows-view form {
   animation: arrive 0.32s cubic-bezier(0.22, 0.8, 0.3, 1);
 }
@@ -1852,17 +1852,18 @@ body:has(.workspace-menu[open], [aria-modal='true'], #notification-sheet) {
   box-shadow: none;
   border-radius: 0;
 }
-.scan-disclosure {
+.sms-disclosure {
   border-bottom: 1px solid var(--line);
   padding: 0 0 18px;
 }
-.scan-disclosure summary {
+.sms-disclosure summary {
+  cursor: pointer;
   color: var(--accent);
   font-size: 14px;
   font-weight: 600;
   padding-block: 6px;
 }
-.scan-disclosure[open] summary {
+.sms-disclosure[open] summary {
   margin-bottom: 12px;
 }
 #inflows-outflows-view .card > div.absolute {

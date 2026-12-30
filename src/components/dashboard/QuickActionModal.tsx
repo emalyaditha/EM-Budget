@@ -19,7 +19,7 @@ interface QuickActionModalProps {
     category: CategoryIncome,
     targetAccountId: string,
     targetType: 'cash' | 'card',
-  ) => void;
+  ) => boolean | void;
   onAddExpense?: (
     title: string,
     description: string,
@@ -29,7 +29,7 @@ interface QuickActionModalProps {
     paymentMethodId: string,
     paymentMethodType: 'cash' | 'card',
     bankCharge?: number,
-  ) => void;
+  ) => boolean | void;
 }
 
 export function QuickActionModal({
@@ -61,8 +61,9 @@ export function QuickActionModal({
     if (isOpen) {
       if (state.cashAccounts.length > 0) {
         setTxAccountId(`cash-${state.cashAccounts[0].id}`);
-      } else if (state.cards.length > 0) {
-        setTxAccountId(`card-${state.cards[0].id}`);
+      } else {
+        const card = state.cards.find((c) => c.cardType === 'Debit' && !c.isCanceled && !c.isFrozen);
+        setTxAccountId(card ? 'card-' + card.id : '');
       }
     }
   }, [isOpen, state.cashAccounts, state.cards]);
@@ -79,9 +80,9 @@ export function QuickActionModal({
     const accountType: 'cash' | 'card' = typePrefix === 'cash' ? 'cash' : 'card';
 
     if (txType === 'income' && onAddIncome) {
-      onAddIncome(amountNum, txDate, txTitle, txCategory as CategoryIncome, rawId, accountType);
+      if (onAddIncome(amountNum, txDate, txTitle, txCategory as CategoryIncome, rawId, accountType) === false) return;
     } else if (txType === 'expense' && onAddExpense) {
-      onAddExpense(
+      const saved = onAddExpense(
         txTitle,
         'Quick Dashboard Expense Entry',
         amountNum,
@@ -91,6 +92,7 @@ export function QuickActionModal({
         accountType,
         0,
       );
+      if (saved === false) return;
     }
 
     setTxTitle('');
@@ -269,7 +271,7 @@ export function QuickActionModal({
                       </optgroup>
                       <optgroup label="Bank/Debit Cards">
                         {state.cards
-                          .filter((c) => c.cardType === 'Debit' && !c.isCanceled)
+                          .filter((c) => c.cardType === 'Debit' && !c.isCanceled && !c.isFrozen)
                           .map((c) => (
                             <option key={c.id} value={`card-${c.id}`}>
                               {c.cardName} ({state.currency}

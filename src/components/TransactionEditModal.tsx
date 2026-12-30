@@ -47,7 +47,7 @@ export default function TransactionEditModal({
   useEffect(() => {
     if (transaction) {
       setTitle(transaction.title);
-      setAmount(transaction.amount);
+      setAmount(transaction.type === 'transfer' ? Math.abs(transaction.amount) : transaction.amount);
       setDate(transaction.date);
       setCategory(transaction.category);
       setAccountId(transaction.accountId || '');
@@ -179,6 +179,12 @@ export default function TransactionEditModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {transaction.type === 'transfer' && (
+            <p className="text-sm text-[var(--ink-2)]">
+              Deleting this transfer reverses both wallet entries and any linked transfer fee. To change the amount or
+              accounts, delete it and record a new transfer.
+            </p>
+          )}
           <div>
             <label className="eyebrow block mb-1.5">Title / description</label>
             <input
@@ -205,6 +211,7 @@ export default function TransactionEditModal({
               <span className="mono text-[15px] font-bold text-[var(--ink-3)] shrink-0">{currency}</span>
               <input
                 ref={amountInputRef}
+                readOnly={transaction.type === 'transfer'}
                 type="number"
                 inputMode="decimal"
                 step="0.01"
@@ -275,6 +282,7 @@ export default function TransactionEditModal({
           <div>
             <label className="eyebrow block mb-1.5">Account Source</label>
             <select
+              disabled={transaction.type === 'transfer'}
               value={`${accountId}:${accountType}`}
               onChange={(e) => {
                 const [id, type] = e.target.value.split(':');
@@ -344,7 +352,7 @@ export default function TransactionEditModal({
                   }}
                   className="flex-1 h-12 bg-[var(--danger-bg)] hover:bg-[var(--danger)]/15 text-[var(--danger)] mono font-black text-[9.5px] uppercase rounded-full transition-all border border-[var(--danger)]/20 flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <Trash2 size={12} /> Dismiss
+                  <Trash2 size={12} /> Delete
                 </button>
                 <button
                   type="submit"

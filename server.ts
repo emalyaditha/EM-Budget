@@ -17,7 +17,6 @@ import { logDbFailure, newRequestId } from './api-src/log';
 import { applyInMemoryRateLimit, FAIL_OPEN_EXPLICIT } from './api-src/rate-limit';
 import { DatabaseUnavailableError, failClosedOnDbError } from './api-src/db-unavailable';
 import { generateSecureToken, verifySecureToken, timingSafeEqualString } from './server/security';
-import { createOcrSemaphore, OcrBusyError } from './server/ocr-semaphore';
 import { OAuth2Client, type TokenPayload } from 'google-auth-library';
 
 function withTimeout<T>(promise: PromiseLike<T>, ms: number, label = 'Operation'): Promise<T> {
@@ -153,12 +152,6 @@ export async function createApp(): Promise<express.Express> {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(compression());
-  // Per-route body limits: the 2MB scoped parsers MUST be registered before the
-  // global 256KB parser — Express runs middleware in registration order and the
-  // first matching parser wins, so OCR/Gemini large uploads hit 2MB, everything
-  // else is capped at 256KB.
-  app.use('/api/ocr', express.json({ limit: '2mb' }));
-  app.use('/api/gemini', express.json({ limit: '2mb' }));
   app.use(express.json({ limit: '256kb' }));
   app.use(express.urlencoded({ limit: '256kb', extended: true }));
 
@@ -1605,7 +1598,6 @@ export async function createApp(): Promise<express.Express> {
         VITE_SUPABASE_ANON_KEY: has('VITE_SUPABASE_ANON_KEY'),
         SUPABASE_SERVICE_ROLE_KEY: has('SUPABASE_SERVICE_ROLE_KEY'),
         SESSION_SECRET: has('SESSION_SECRET'),
-        GEMINI_API_KEY: has('GEMINI_API_KEY'),
         RESEND_API_KEY: has('RESEND_API_KEY'),
         GOOGLE_CLIENT_ID: has('GOOGLE_CLIENT_ID'),
         NODE_ENV: process.env.NODE_ENV || 'not set',
@@ -3288,239 +3280,6 @@ export async function createApp(): Promise<express.Express> {
       } catch (e) {
         console.error('[Sync] refresh-subscriptions error:', errorMessage(e));
         return res.status(500).json({ success: false, error: 'Failed to refresh subscriptions.' });
-      }
-    },
-  );
-
-  // Gemini image analysis endpoint for receipts/invoices - C3 FIX: auth + 2mb validation + mime allowlist
-  app.post(
-    '/api/gemini/analyze-image',
-    express.json({ limit: '2mb' }),
-    rateLimitAuth(10, 60 * 1000),
-    async (req: express.Request, res: express.Response) => {
-      const _authToken = getTokenFromRequest(req);
-      if (!verifySecureToken(_authToken as string, sessionSecret)) {
-        res.status(401).json({ success: false, error: 'Unauthorized. Valid session token required.' });
-        return;
-      }
-      try {
-        const { image, mimeType } = req.body;
-
-        if (!image) {
-          res.status(400).json({ success: false, error: 'Image data is required.' });
-          return;
-        }
-        // --- C3: 2mb + mimeType allowlist validation ---
-        const ALLOWED_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif'];
-        if (mimeType && typeof mimeType === 'string' && !ALLOWED_MIMES.includes(mimeType.toLowerCase())) {
-          res.status(400).json({ success: false, error: `Invalid mimeType. Allowed: ${ALLOWED_MIMES.join(', ')}` });
-          return;
-        }
-        // Validate base64 size: enforce 2mb decoded limit (approx 2.8M base64 chars)
-        let _sizeCheck = image;
-        if (typeof _sizeCheck === 'string' && _sizeCheck.includes(';base64,')) {
-          _sizeCheck = _sizeCheck.split(';base64,').pop() || '';
-        }
-        const MAX_BYTES = 2 * 1024 * 1024;
-        // Approximate decoded size without allocating full buffer for huge payloads: (len * 3 / 4) - padding
-        const b64Len = typeof _sizeCheck === 'string' ? _sizeCheck.length : 0;
-        const padding =
-          typeof _sizeCheck === 'string' && _sizeCheck.endsWith('==') ? 2 : _sizeCheck.endsWith('=') ? 1 : 0;
-        const approxBytes = Math.ceil((b64Len * 3) / 4) - padding;
-        if (approxBytes > MAX_BYTES || b64Len > 2800000) {
-          res.status(413).json({ success: false, error: 'Image payload too large. Maximum 2MB allowed.' });
-          return;
-        }
-        if (typeof image === 'string' && image.length > 2800000) {
-          res.status(413).json({ success: false, error: 'Image payload too large. Maximum 2MB allowed.' });
-          return;
-        }
-
-        const apiKey = process.env.GEMINI_API_KEY;
-        if (!apiKey) {
-          res.status(400).json({
-            success: false,
-            error: 'Gemini API Key is not configured. Please supply a valid GEMINI_API_KEY inside Settings > Secrets.',
-          });
-          return;
-        }
-
-        const { GoogleGenAI } = await import('@google/genai');
-        const ai = new GoogleGenAI({
-          apiKey,
-          httpOptions: {
-            headers: {
-              'User-Agent': 'aistudio-build',
-            },
-          },
-        });
-
-        // Strip potential base64 prefix
-        let base64Data = image;
-        if (base64Data.includes(';base64,')) {
-          base64Data = base64Data.split(';base64,').pop() || '';
-        }
-
-        // Default the mimeType if not specified
-        const resolvedMimeType = mimeType || 'image/jpeg';
-
-        const prompt = `Analyze this receipt, invoice, bill, or financial document. You must extract transaction details and categorize it accurately.
-
-Map the category to one of the following exact categories:
-- For income: 'Salary', 'Freelance', 'Business', 'Bonus', 'Commission', 'Loan Settle', 'Other'
-- For expense: 'Food', 'Transport', 'Shopping', 'Utilities', 'Rent', 'Entertainment', 'Medical', 'Education', 'Insurance', 'Loan', 'Bank Charges & Interest', 'Other'
-
-Extract the date in YYYY-MM-DD format. If no date is found, use the current date (which is 2026-07-25).
-The amount must be a positive number.
-The title should be a brief, descriptive name of the merchant/source (e.g. "Walmart", "McDonald's", "Landlord", "Employer").
-Provide a descriptive summary in the description field.
-
-Return a JSON object matching this schema:
-{
-  "transactionType": "income" | "expense",
-  "title": string,
-  "amount": number,
-  "date": string (YYYY-MM-DD),
-  "category": string,
-  "description": string,
-  "bankCharge": number (optional, default 0)
-}`;
-
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.6-flash',
-          contents: [
-            {
-              inlineData: {
-                data: base64Data,
-                mimeType: resolvedMimeType,
-              },
-            },
-            { text: prompt },
-          ],
-          config: {
-            responseMimeType: 'application/json',
-            temperature: 0.1,
-          },
-        });
-
-        const text = response.text;
-        if (!text) {
-          throw new Error('Empty response from Gemini Model.');
-        }
-
-        // Try to parse the output as JSON
-        const parsedData = JSON.parse(text);
-        res.json({ success: true, data: parsedData });
-      } catch (err) {
-        const message = errorMessage(err);
-        console.error('[Gemini Image Analysis Error]', message);
-        const rawMsg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
-        if (
-          typeof rawMsg === 'string' &&
-          (rawMsg.includes('RESOURCE_EXHAUSTED') || rawMsg.includes('prepayment credits') || rawMsg.includes('429'))
-        ) {
-          res.status(500).json({
-            success: false,
-            error:
-              'Gemini API Quota / Prepayment Credits Depleted. Please top up your billing credits in Google AI Studio or update your GEMINI_API_KEY in Settings > Secrets.',
-          });
-          return;
-        }
-        res.status(500).json({ success: false, error: 'Failed to analyze image. Please try again later.' });
-      }
-    },
-  );
-
-  // Each recognition spins up a native worker holding a ~10MB model, so the
-  // gate bounds resident workers to two with three queued uploads; beyond that
-  // callers get a retryable 503 rather than an OOM-killed instance.
-  const OCR_MAX_CONCURRENT = 2;
-  const OCR_MAX_QUEUED = 3;
-  const OCR_RECOGNIZE_TIMEOUT_MS = 30_000;
-  const ocrGate = createOcrSemaphore(OCR_MAX_CONCURRENT, OCR_MAX_QUEUED);
-
-  async function runOcrRecognition(imgBuffer: Buffer) {
-    const { createWorker, PSM } = await import('tesseract.js');
-    const worker = await createWorker('eng');
-    try {
-      // Same reasoning as the browser pass: receipts are one column of
-      // right-aligned figures, and leaving layout detection on its default merges
-      // the label and amount columns into one line.
-      await worker.setParameters({
-        tessedit_pageseg_mode: PSM.SINGLE_COLUMN,
-        preserve_interword_spaces: '1',
-      });
-      return await withTimeout(worker.recognize(imgBuffer), OCR_RECOGNIZE_TIMEOUT_MS, 'OCR recognition');
-    } finally {
-      await worker.terminate();
-    }
-  }
-
-  // Free Server-Side OCR Endpoint via Tesseract.js (Works in all environments/sandboxes) - C3 FIX: auth + 2mb validation
-  app.post(
-    '/api/ocr/free-scan',
-    express.json({ limit: '2mb' }),
-    rateLimitAuth(10, 60 * 1000),
-    async (req: express.Request, res: express.Response) => {
-      const _authToken2 = getTokenFromRequest(req);
-      if (!verifySecureToken(_authToken2 as string, sessionSecret)) {
-        res.status(401).json({ success: false, error: 'Unauthorized. Valid session token required.' });
-        return;
-      }
-      try {
-        const { image, mimeType: _ocrMime } = req.body;
-        if (!image) {
-          return res.status(400).json({ success: false, error: 'Image payload is required.' });
-        }
-        // --- C3: 2mb + mimeType allowlist validation (if mimeType supplied) ---
-        const ALLOWED_MIMES_OCR = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif'];
-        if (_ocrMime && typeof _ocrMime === 'string' && !ALLOWED_MIMES_OCR.includes(_ocrMime.toLowerCase())) {
-          return res
-            .status(400)
-            .json({ success: false, error: `Invalid mimeType. Allowed: ${ALLOWED_MIMES_OCR.join(', ')}` });
-        }
-        let _sizeCheckOcr = image;
-        if (typeof _sizeCheckOcr === 'string' && _sizeCheckOcr.includes(';base64,')) {
-          _sizeCheckOcr = _sizeCheckOcr.split(';base64,').pop() || '';
-        }
-        const MAX_BYTES_OCR = 2 * 1024 * 1024;
-        const b64LenOcr = typeof _sizeCheckOcr === 'string' ? _sizeCheckOcr.length : 0;
-        const paddingOcr =
-          typeof _sizeCheckOcr === 'string' && _sizeCheckOcr.endsWith('==') ? 2 : _sizeCheckOcr.endsWith('=') ? 1 : 0;
-        const approxBytesOcr = Math.ceil((b64LenOcr * 3) / 4) - paddingOcr;
-        if (approxBytesOcr > MAX_BYTES_OCR || b64LenOcr > 2800000) {
-          return res.status(413).json({ success: false, error: 'Image payload too large. Maximum 2MB allowed.' });
-        }
-        if (typeof image === 'string' && image.length > 2800000) {
-          return res.status(413).json({ success: false, error: 'Image payload too large. Maximum 2MB allowed.' });
-        }
-
-        let base64Data = image;
-        if (base64Data.includes(';base64,')) {
-          base64Data = base64Data.split(';base64,').pop() || '';
-        }
-
-        const imgBuffer = Buffer.from(base64Data, 'base64');
-        const ret = await ocrGate.run(() => runOcrRecognition(imgBuffer));
-        const extractedText = ret?.data?.text || '';
-        if (!extractedText.trim()) {
-          return res.status(422).json({
-            success: false,
-            error: 'No legible text found in image. Try a clearer photo or enter manually.',
-          });
-        }
-
-        res.json({ success: true, text: extractedText });
-      } catch (err) {
-        if (err instanceof OcrBusyError) {
-          return res
-            .status(503)
-            .json({ success: false, error: 'OCR service is busy right now. Please try again in a moment.' });
-        }
-        console.error('[Free Server OCR Error]', errorMessage(err));
-        res
-          .status(500)
-          .json({ success: false, error: 'Failed to scan image. Please try again or enter text manually.' });
       }
     },
   );
