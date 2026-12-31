@@ -1337,7 +1337,7 @@ export default function App() {
   };
 
   // Rule: Debt Registered
-  const handleAddDebt = (debtData: Omit<Debt, 'id' | 'payments' | 'remainingAmount'>) => {
+  const handleAddDebt = (debtData: Omit<Debt, 'id' | 'payments' | 'remainingAmount'>, postedDate = todayLocal()) => {
     const debtId = `debt-${Date.now()}`;
     const nowIso = new Date().toISOString();
     const newDebt: Debt = {
@@ -1353,7 +1353,7 @@ export default function App() {
     const validation = validateData(DebtSchema, newDebt);
     if (!validation.success) {
       showToast(validation.error, 'error');
-      return;
+      return false;
     }
 
     updateState((prev) => {
@@ -1381,7 +1381,7 @@ export default function App() {
           type: 'financing',
           title: `Borrowed: ${debtData.debtSource}`,
           amount: debtData.totalAmount,
-          date: todayLocal(),
+          date: postedDate,
           category: 'Other',
           accountId: debtData.accountId,
           accountType: debtData.accountType,
@@ -1409,6 +1409,7 @@ export default function App() {
         notifications: [newNotif, ...prev.notifications],
       };
     });
+    return true;
   };
 
   const handleDeleteDebt = (debtId: string) => {
@@ -1515,7 +1516,7 @@ export default function App() {
       const txId = `tx_loan_${Date.now()}`;
       const newTx: Transaction = {
         id: txId,
-        type: 'expense',
+        type: 'withdrawal',
         title: `Asset Loan: ${loanData.borrowerName}`,
         amount: loanData.totalAmount,
         date: loanData.dateGiven,
@@ -1528,21 +1529,8 @@ export default function App() {
         updatedAt: nowIso,
       };
 
-      // 3. Create Expense entry
-      const newExp: Expense = {
-        id: `exp_loan_${Date.now()}`,
-        title: `Loan Given: ${loanData.borrowerName}`,
-        description: `Lent capital. Notes: ${loanData.notes}`,
-        amount: loanData.totalAmount,
-        date: loanData.dateGiven,
-        category: 'Loan',
-        paymentMethodId: loanData.sourceAccountId,
-        paymentMethodType: loanData.sourceAccountType,
-        updated_at: nowIso,
-        updatedAt: nowIso,
-      };
-
-      const newExpenses = [newExp, ...prev.expenses];
+      // Lending exchanges cash for a receivable. Only fees are spending.
+      const newExpenses = [...prev.expenses];
       const newTransactions = [newTx];
 
       if (bankCharge > 0) {
@@ -1608,9 +1596,10 @@ export default function App() {
     receivedInType: 'cash' | 'card',
     receivedInName: string,
     bankCharge: number = 0,
+    settlementDate = todayLocal(),
   ) => {
     const settlementId = `setl_${Date.now()}`;
-    const settlementDate = todayLocal();
+
     const nowIso = new Date().toISOString();
 
     updateState((prev) => {
@@ -1649,7 +1638,7 @@ export default function App() {
 
       const updatedLoans: LoanGiven[] = (prev.loansGiven || []).map((loan) => {
         if (loan.id === loanId) {
-          const newRemaining = Math.max(0, loan.remainingAmount - amount);
+          const newRemaining = Math.max(0, subtractMoney(loan.remainingAmount, amount));
           const newStatus = newRemaining <= 0 ? 'Settled' : 'Partially Settled';
           return {
             ...loan,
@@ -1667,7 +1656,7 @@ export default function App() {
       const txId = `tx_setl_${Date.now()}`;
       const newTx: Transaction = {
         id: txId,
-        type: 'income',
+        type: 'deposit',
         title: `Loan Settle Recv: ${targetLoan.borrowerName}`,
         amount: amount,
         date: settlementDate,
@@ -1676,19 +1665,6 @@ export default function App() {
         accountType: receivedInType,
         referenceId: settlementId,
         charge: bankCharge > 0 ? bankCharge : undefined,
-        updated_at: nowIso,
-        updatedAt: nowIso,
-      };
-
-      // 4. Create Income entry
-      const newInc: Income = {
-        id: `inc_setl_${Date.now()}`,
-        amount,
-        date: settlementDate,
-        source: `Loan settlement received from ${targetLoan.borrowerName}`,
-        category: 'Loan Settle',
-        targetAccountId: receivedInId,
-        targetType: receivedInType,
         updated_at: nowIso,
         updatedAt: nowIso,
       };
@@ -1747,7 +1723,6 @@ export default function App() {
         loansGiven: updatedLoans,
         expenses: newExpenses,
         transactions: [...newTransactions, ...prev.transactions],
-        incomes: [newInc, ...prev.incomes],
         notifications: [newNotif, ...prev.notifications],
       };
     });
@@ -1882,7 +1857,7 @@ export default function App() {
       const txId = `tx_loan_add_${Date.now()}`;
       const newTx: Transaction = {
         id: txId,
-        type: 'expense',
+        type: 'withdrawal',
         title: `Lent More: ${targetLoan.borrowerName}`,
         amount: amount,
         date: todayLocal(),
@@ -1895,21 +1870,8 @@ export default function App() {
         updatedAt: nowIso,
       };
 
-      // 4. Create Expense entry
-      const newExp: Expense = {
-        id: `exp_loan_add_${Date.now()}`,
-        title: `Lent More to ${targetLoan.borrowerName}`,
-        description: `Lent additional capital. Notes: ${notes || 'Added principal'}`,
-        amount: amount,
-        date: todayLocal(),
-        category: 'Loan',
-        paymentMethodId: sourceAccountId,
-        paymentMethodType: sourceAccountType,
-        updated_at: nowIso,
-        updatedAt: nowIso,
-      };
-
-      const newExpenses = [newExp, ...prev.expenses];
+      // Lending exchanges cash for a receivable. Only fees are spending.
+      const newExpenses = [...prev.expenses];
       const newTransactions = [newTx];
 
       if (bankCharge > 0) {
@@ -2715,10 +2677,10 @@ export default function App() {
     paidFromId: string,
     paidFromType: 'cash' | 'card',
     bankCharge: number = 0,
+    paymentDate = todayLocal(),
   ) => {
     const paymentId = `dp-${Date.now()}`;
     const transactionId = `trans-${Date.now()}`;
-    const paymentDate = todayLocal();
 
     updateState((prev) => {
       // 1. Deduct principal accounts
@@ -2748,7 +2710,7 @@ export default function App() {
             paidFromId,
             paidFromType,
           };
-          const nextRemaining = Math.max(0, Number(debt.remainingAmount || 0) - Number(amount || 0));
+          const nextRemaining = Math.max(0, subtractMoney(debt.remainingAmount, amount));
           return {
             ...debt,
             remainingAmount: nextRemaining,
@@ -3589,6 +3551,24 @@ export default function App() {
   const totalLoansGiven = netWorthBreakdown.loansGiven;
   const aggregateActiveWealth = netWorthBreakdown.netWorth;
 
+  // The generic transaction editor cannot adjust a linked principal balance.
+  const openLedgerEntry = (id: string | null) => {
+    const row = state.transactions.find((t) => t.id === id);
+    if (row?.referenceId) {
+      const ref = row.referenceId;
+      if (state.loansGiven.some((l) => l.id === ref || l.settlements.some((p) => p.id === ref))) {
+        setActiveTab('loans');
+        showToast('info', 'Manage linked loan transactions in Loans.');
+        return;
+      }
+      if (state.debts.some((d) => d.id === ref || d.payments.some((p) => p.id === ref))) {
+        setActiveTab('debts');
+        showToast('info', 'Manage linked debt transactions in Debts.');
+        return;
+      }
+    }
+    setEditingTransactionId(id);
+  };
   const currentMonthInflow = state.transactions
     .filter((t) => t.type === 'income' && t.date.includes(currentMonthFormat))
     .reduce((sum, t) => sum + t.amount, 0);
@@ -3605,7 +3585,7 @@ export default function App() {
     const matchingTx = state.transactions.filter((t) => {
       if (!t.category) return false;
       const tCategoryLower = t.category.toLowerCase().trim();
-      return tCategoryLower === budgetCategoryLower && (t.type === 'expense' || t.amount < 0);
+      return tCategoryLower === budgetCategoryLower && t.type === 'expense';
     });
 
     const txSpentSum = matchingTx.reduce((sum, t) => sum + Math.abs(t.amount), 0);
@@ -4018,7 +3998,7 @@ export default function App() {
                       currentMonthOutflow={currentMonthOutflow}
                       setActiveTab={setActiveTab}
                       onTransfer={showTransfer}
-                      setEditingTransactionId={setEditingTransactionId}
+                      setEditingTransactionId={openLedgerEntry}
                       onNotificationClick={() => setIsNotifOpen(true)}
                       onAddIncome={handleAddIncome}
                       onAddExpense={handleAddExpense}
@@ -4091,9 +4071,54 @@ export default function App() {
                       <div className="col-span-1 lg:col-span-5 xl:col-span-4 w-full">
                         <InflowsOutflows
                           transactions={state.transactions}
-                          onWithdraw={(card, wallet, amount, note, date) =>
-                            handleTransferFunds(card, 'card', wallet, 'cash', amount, note, date)
-                          }
+                          loans={state.loansGiven}
+                          debts={state.debts}
+                          onMove={handleTransferFunds}
+                          onFinance={(purpose, card, amount, date, person, linked, due) => {
+                            if (purpose === 'lend' && person.length >= 3) {
+                              handleAddLoan({
+                                borrowerName: person,
+                                totalAmount: amount,
+                                dateGiven: date,
+                                sourceAccountId: card.id,
+                                sourceAccountType: 'card',
+                                sourceAccountName: card.cardName,
+                                notes: '',
+                              });
+                              return true;
+                            }
+                            if (purpose === 'borrow' && person.length >= 3 && due >= date)
+                              return handleAddDebt(
+                                {
+                                  debtSource: person,
+                                  totalAmount: amount,
+                                  dueDate: due,
+                                  notes: '',
+                                  accountId: card.id,
+                                  accountType: 'card',
+                                  accountName: card.cardName,
+                                },
+                                date,
+                              );
+                            if (
+                              purpose === 'repaid' &&
+                              state.loansGiven.some(
+                                (l) => l.id === linked && compareMoney(l.remainingAmount, amount) >= 0,
+                              )
+                            ) {
+                              handleMakeLoanSettlement(linked, amount, card.id, 'card', card.cardName, 0, date);
+                              return true;
+                            }
+                            if (
+                              purpose === 'pay' &&
+                              state.debts.some((d) => d.id === linked && compareMoney(d.remainingAmount, amount) >= 0)
+                            ) {
+                              handleMakeDebtPayment(linked, amount, card.id, 'card', 0, date);
+                              return true;
+                            }
+                            showToast('error', 'Check the name, dates and outstanding balance.');
+                            return false;
+                          }}
                           cashAccounts={state.cashAccounts}
                           cards={state.cards}
                           onAddIncome={handleAddIncome}
@@ -4180,7 +4205,7 @@ export default function App() {
                       currency={state.currency}
                       cashAccounts={state.cashAccounts}
                       cards={state.cards}
-                      onSelectTransaction={(id) => setEditingTransactionId(id)}
+                      onSelectTransaction={openLedgerEntry}
                       subscriptions={state.subscriptions || []}
                       onToggleSubscriptionStatus={handleToggleSubscriptionStatus}
                       onPaySubscription={handlePaySubscription}

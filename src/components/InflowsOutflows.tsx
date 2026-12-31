@@ -24,7 +24,10 @@ export default function InflowsOutflows({
   cashAccounts,
   cards,
   transactions,
-  onWithdraw,
+  loans,
+  debts,
+  onMove,
+  onFinance,
   onAddIncome,
   onAddExpense,
   currency,
@@ -256,7 +259,9 @@ export default function InflowsOutflows({
         </button>
       </div>
 
-      <BankSmsImport {...{ cards, cashAccounts, currency, transactions, onWithdraw, onAddExpense }} />
+      <BankSmsImport
+        {...{ cards, cashAccounts, currency, transactions, loans, debts, onMove, onFinance, onAddIncome, onAddExpense }}
+      />
 
       <div className="card p-5 md:p-6 relative overflow-hidden">
         <div className="rainbow-bar absolute top-0 left-0 right-0 !h-1 opacity-80" />

@@ -102,20 +102,23 @@ export default function ReportsCentre({
   const [filterAccount, setFilterAccount] = useState<string>('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const linked = new Set(transactions.map((t) => t.referenceId));
   const settlementTransactions: Transaction[] = loansGiven.flatMap((l) =>
-    l.settlements.map((s) => ({
-      id: s.id,
-      type: 'income' as const,
-      title: `Loan Settle: ${l.borrowerName}`,
-      amount: s.amount,
-      date: s.date,
-      category: 'Loan Settle',
-      accountId: s.receivedInId,
-      accountType: s.receivedInType,
-      referenceId: l.id,
-      updated_at: s.updated_at || s.updatedAt,
-      updatedAt: s.updated_at || s.updatedAt,
-    })),
+    l.settlements
+      .filter((s) => !linked.has(s.id))
+      .map((s) => ({
+        id: s.id,
+        type: 'deposit' as const,
+        title: `Loan Settle: ${l.borrowerName}`,
+        amount: s.amount,
+        date: s.date,
+        category: 'Loan Settle',
+        accountId: s.receivedInId,
+        accountType: s.receivedInType,
+        referenceId: l.id,
+        updated_at: s.updated_at || s.updatedAt,
+        updatedAt: s.updated_at || s.updatedAt,
+      })),
   );
   const allTransactions = [...transactions, ...settlementTransactions];
   const filteredHistory = allTransactions
