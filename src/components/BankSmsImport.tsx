@@ -1,17 +1,59 @@
 import { useState, useRef } from 'react';
 import { MessageSquareText, Trash2 } from 'lucide-react';
-import type { BankCard, CashAccount, Transaction, CategoryExpense } from '../types';
+import type { BankCard, CashAccount, Transaction, CategoryExpense, CategoryIncome, LoanGiven, Debt } from '../types';
 import { matchCard, parseBankSms } from '../lib/bankSms';
-import { EXPENSE_CATEGORIES, todayLocal } from '../utils';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, todayLocal } from '../utils';
 import { useNotifications } from '../context/NotificationContext';
 import { toMinorUnits } from '../lib/money';
 
+const options = {
+  in: [
+    ['income', 'Income'],
+    ['repaid', 'Someone repaid me'],
+    ['borrow', 'Money I borrowed'],
+    ['transfer', 'Transfer from my account'],
+  ],
+  out: [
+    ['expense', 'Expense'],
+    ['lend', 'Money I lent'],
+    ['pay', 'I repaid a debt'],
+    ['transfer', 'Transfer to my account'],
+    ['withdrawal', 'ATM withdrawal'],
+  ],
+};
 export interface SmsProps {
+  loans: LoanGiven[];
+  debts: Debt[];
+  onAddIncome: (
+    amount: number,
+    date: string,
+    title: string,
+    category: CategoryIncome,
+    id: string,
+    type: 'cash' | 'card',
+  ) => boolean;
+  onMove: (
+    from: string,
+    fromType: 'cash' | 'card',
+    to: string,
+    toType: 'cash' | 'card',
+    amount: number,
+    note: string,
+    date: string,
+  ) => boolean;
+  onFinance: (
+    purpose: string,
+    card: BankCard,
+    amount: number,
+    date: string,
+    person: string,
+    linked: string,
+    due: string,
+  ) => boolean;
   cards: BankCard[];
   cashAccounts: CashAccount[];
   currency: string;
   transactions: Transaction[];
-  onWithdraw: (card: string, wallet: string, amount: number, note: string, date: string) => boolean;
   onAddExpense: (
     title: string,
     description: string,
@@ -23,13 +65,24 @@ export interface SmsProps {
     charge?: number,
   ) => boolean;
 }
-type Draft = NonNullable<ReturnType<typeof parseBankSms>> & { card: string; wallet: string; assumedDate: boolean };
+type Draft = NonNullable<ReturnType<typeof parseBankSms>> & {
+  card: string;
+  wallet: string;
+  linked: string;
+  due: string;
+  incomeCategory: CategoryIncome;
+  assumedDate: boolean;
+};
 export default function BankSmsImport({
   cards,
   cashAccounts,
   currency,
   transactions,
-  onWithdraw,
+  loans,
+  debts,
+  onMove,
+  onFinance,
+  onAddIncome,
   onAddExpense,
 }: SmsProps) {
   const { showToast } = useNotifications();
@@ -40,6 +93,28 @@ export default function BankSmsImport({
   const active = cards.filter((c) => !c.isCanceled && !c.isFrozen);
   const card = active.find((c) => c.id === draft?.card);
   const withdrawal = draft?.kind === 'withdrawal';
+  const incoming = draft?.direction === 'in';
+  const transfer = draft?.kind === 'transfer';
+  const repayment = draft?.kind === 'repaid' || draft?.kind === 'pay';
+  const purposes = incoming ? options.in : options.out;
+  const choices = incoming
+    ? loans
+        .filter((l) => l.remainingAmount > 0 && l.status !== 'Settled')
+        .map((l) => ({ id: l.id, name: l.borrowerName, left: l.remainingAmount }))
+    : debts
+        .filter((d) => d.remainingAmount > 0 && d.status !== 'Closed' && d.status !== 'Fully Repaid')
+        .map((d) => ({ id: d.id, name: d.debtSource, left: d.remainingAmount }));
+  const selected = choices.find((c) => c.id === draft?.linked);
+  const suggestions = choices.filter(
+    (c) => draft?.merchant && c.name.trim().toLowerCase() === draft.merchant.trim().toLowerCase(),
+  );
+  const other = [
+    ...cashAccounts.map((c) => ({ key: 'cash:' + c.id, name: c.name, type: 'cash' as const, id: c.id })),
+    ...active
+      .filter((c) => c.id !== card?.id)
+      .map((c) => ({ key: 'card:' + c.id, name: c.bankName + ' ' + c.cardName, type: 'card' as const, id: c.id })),
+  ];
+  const wallet = other.find((c) => c.key === draft?.wallet);
   const amount = Number(draft?.amount);
   const unit =
     ({ 'Rs.': 'LKR', $: 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY' } as Record<string, string>)[currency] || currency;
@@ -51,11 +126,12 @@ export default function BankSmsImport({
       (t) =>
         t.accountId === card.id &&
         t.date === draft.date &&
-        (withdrawal ? t.type === 'transfer' && t.amount < 0 : t.type === 'expense') &&
+        (['income', 'deposit', 'financing'].includes(t.type) || (t.type === 'transfer' && t.amount > 0)) === incoming &&
         Math.abs(t.amount) === amount,
     );
   const available = card ? card.currentBalance + (card.cardType === 'Credit' ? (card.limit ?? 0) : 0) : 0;
-  const short = card && Number.isFinite(amount) && toMinorUnits(amount) > toMinorUnits(available);
+  const excess = repayment && selected && toMinorUnits(amount) > toMinorUnits(selected.left);
+  const short = !incoming && card && Number.isFinite(amount) && toMinorUnits(amount) > toMinorUnits(available);
   function change(partial: Partial<Draft>) {
     if (draft) setDraft({ ...draft, ...partial });
     setConfirmed(false);
@@ -73,7 +149,10 @@ export default function BankSmsImport({
             card: matched,
             bank: parsed.bank || cards.find((c) => c.id === matched)?.bankName || '',
             assumedDate: !parsed.date,
-            wallet: cashAccounts.length === 1 ? cashAccounts[0].id : '',
+            wallet: parsed.kind === 'withdrawal' && cashAccounts.length === 1 ? 'cash:' + cashAccounts[0].id : '',
+            linked: '',
+            due: '',
+            incomeCategory: parsed.kind === 'income' ? 'Salary' : 'Other',
           }
         : null,
     );
@@ -96,8 +175,8 @@ export default function BankSmsImport({
       </summary>
       <div className="space-y-3 text-sm">
         <p className="text-[var(--ink-2)]">
-          Paste one completed payment or ATM alert. The message stays on this device. Never paste a PIN or one-time
-          code.
+          Paste one bank alert. Confirm why the money moved. The message stays on this device. Never paste a PIN or
+          one-time code.
         </p>
         <textarea
           aria-label="Bank SMS"
@@ -111,7 +190,9 @@ export default function BankSmsImport({
           placeholder="Sampath Bank: Card **1234 spent LKR 1,250.00 at KEELLS on 12/03/2026"
         />
         {sms.trim() && !draft && (
-          <p role="alert">No single completed debit detected. Check the message or enter the transaction manually.</p>
+          <p role="alert">
+            No single completed transaction detected. Check the message or enter the transaction manually.
+          </p>
         )}
         {draft && (
           <form
@@ -121,6 +202,9 @@ export default function BankSmsImport({
               if (
                 !card ||
                 !draft.kind ||
+                !draft.direction ||
+                excess ||
+                (repayment && !selected) ||
                 !draft.date ||
                 !draft.amount ||
                 !Number.isFinite(amount) ||
@@ -132,17 +216,29 @@ export default function BankSmsImport({
                 return;
               const merchant = draft.merchant.trim();
               const bank = draft.bank.trim() || card.bankName;
-              const saved = withdrawal
-                ? onWithdraw(
-                    card.id,
-                    draft.wallet,
-                    amount,
-                    ['ATM withdrawal', bank, merchant].filter(Boolean).join(' - '),
-                    draft.date,
-                  )
-                : onAddExpense(merchant, bank, amount, draft.date, draft.category, card.id, 'card');
+              let saved = false;
+              if (transfer || withdrawal) {
+                if (!wallet || (withdrawal && wallet.type !== 'cash')) return;
+                const note = [withdrawal ? 'ATM withdrawal' : 'Own account transfer', bank, merchant]
+                  .filter(Boolean)
+                  .join(' - ');
+                saved = incoming
+                  ? onMove(wallet.id, wallet.type, card.id, 'card', amount, note, draft.date)
+                  : onMove(card.id, 'card', wallet.id, wallet.type, amount, note, draft.date);
+              } else if (draft.kind === 'expense')
+                saved = onAddExpense(merchant, bank, amount, draft.date, draft.category, card.id, 'card');
+              else if (draft.kind === 'income')
+                saved = onAddIncome(
+                  amount,
+                  draft.date,
+                  merchant || draft.incomeCategory,
+                  draft.incomeCategory,
+                  card.id,
+                  'card',
+                );
+              else saved = onFinance(draft.kind, card, amount, draft.date, merchant, draft.linked, draft.due);
               if (saved) {
-                showToast('success', withdrawal ? 'Cash moved to wallet.' : 'Expense saved.');
+                showToast('success', 'Transaction saved.');
                 discard();
               }
             }}
@@ -158,24 +254,124 @@ export default function BankSmsImport({
               />
             </label>
             <label className="block">
-              Transaction type
-              <select required className="input" value={draft.kind} onChange={(e) => change({ kind: e.target.value })}>
-                <option value="">Choose type</option>
-                <option value="expense">Expense</option>
-                <option value="withdrawal">ATM withdrawal</option>
+              Direction
+              <select
+                className="input"
+                required
+                value={draft.direction}
+                onChange={(e) => change({ direction: e.target.value, kind: '', wallet: '', linked: '' })}
+              >
+                <option value="">Choose direction</option>
+                <option value="in">Money in</option>
+                <option value="out">Money out</option>
               </select>
             </label>
             <label className="block">
-              {withdrawal ? 'ATM location (optional)' : 'Merchant'}
-              <input
+              Transaction type
+              <select
+                required
+                disabled={!draft.direction}
                 className="input"
-                required={!withdrawal}
-                minLength={withdrawal ? 0 : 3}
-                maxLength={65}
-                value={draft.merchant}
-                onChange={(e) => change({ merchant: e.target.value })}
-              />
+                value={draft.kind}
+                onChange={(e) =>
+                  change({
+                    kind: e.target.value,
+                    linked: '',
+                    wallet:
+                      e.target.value === 'withdrawal' && cashAccounts.length === 1 ? 'cash:' + cashAccounts[0].id : '',
+                  })
+                }
+              >
+                <option value="">What was this for?</option>
+                {purposes.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </label>
+            {draft.direction && !draft.kind && (
+              <p>Choose the purpose before saving. Transfers and loan principal stay out of income and spending.</p>
+            )}
+            {draft.direction && !repayment && suggestions.length > 0 && (
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() =>
+                  change({
+                    kind: incoming ? 'repaid' : 'pay',
+                    linked: suggestions.length === 1 ? suggestions[0].id : '',
+                  })
+                }
+              >
+                Possible repayment · {suggestions[0].name}
+              </button>
+            )}
+            {repayment ? (
+              <>
+                <label className="block">
+                  {incoming ? 'Loan I gave' : 'Debt I owe'}
+                  <select
+                    className="input"
+                    required
+                    value={selected?.id || ''}
+                    onChange={(e) => change({ linked: e.target.value })}
+                  >
+                    <option value="">Select an open balance</option>
+                    {choices.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} · {unit} {c.left.toLocaleString()} remaining
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!choices.length && <p>No open balances. Add the original {incoming ? 'loan' : 'debt'} first.</p>}
+                {selected &&
+                  (excess ? (
+                    <p role="alert">Payment exceeds the outstanding principal. Record any interest separately.</p>
+                  ) : (
+                    <p>
+                      After payment · {unit}{' '}
+                      {((toMinorUnits(selected.left) - toMinorUnits(amount)) / 100).toLocaleString()} remaining
+                    </p>
+                  ))}
+              </>
+            ) : (
+              <label className="block">
+                {withdrawal
+                  ? 'ATM location (optional)'
+                  : transfer
+                    ? 'Note (optional)'
+                    : draft.kind === 'lend'
+                      ? 'Borrower'
+                      : draft.kind === 'borrow'
+                        ? 'Lender'
+                        : incoming
+                          ? 'Sender (optional)'
+                          : 'Merchant'}
+                <input
+                  className="input"
+                  required={['expense', 'lend', 'borrow'].includes(draft.kind)}
+                  minLength={['expense', 'lend', 'borrow'].includes(draft.kind) ? 3 : 0}
+                  maxLength={60}
+                  value={draft.merchant}
+                  onChange={(e) => change({ merchant: e.target.value })}
+                />
+              </label>
+            )}
+            {draft.kind === 'borrow' && (
+              <label className="block">
+                Repayment due
+                <input
+                  className="input"
+                  required
+                  type="date"
+                  min={draft.date}
+                  value={draft.due}
+                  onChange={(e) => change({ due: e.target.value })}
+                />
+              </label>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <label>
                 Amount ({draft.currency || unit})
@@ -210,7 +406,7 @@ export default function BankSmsImport({
               </p>
             )}
             <label className="block">
-              Source card {draft.last4 && 'ending ' + draft.last4}
+              {incoming ? 'Receiving card' : 'Source card'} {draft.last4 && 'ending ' + draft.last4}
               <select
                 className="input"
                 required
@@ -232,31 +428,41 @@ export default function BankSmsImport({
             </label>
             {!active.length && <p>Add an active bank card in Wallets first.</p>}
             {short && <p role="alert">Insufficient funds on this card.</p>}
-            {withdrawal ? (
-              <>
-                <label className="block">
-                  Cash wallet
-                  <select
-                    className="input"
-                    required
-                    value={draft.wallet}
-                    onChange={(e) => change({ wallet: e.target.value })}
-                  >
-                    <option value="">Choose wallet</option>
-                    {cashAccounts.map((c) => (
-                      <option key={c.id} value={c.id}>
+            {(withdrawal || transfer) && (
+              <label className="block">
+                {withdrawal ? 'Cash wallet' : incoming ? 'From my account' : 'To my account'}
+                <select
+                  className="input"
+                  required
+                  value={wallet?.key || ''}
+                  onChange={(e) => change({ wallet: e.target.value })}
+                >
+                  <option value="">Choose another account</option>
+                  {other
+                    .filter((c) => !withdrawal || c.type === 'cash')
+                    .map((c) => (
+                      <option key={c.key} value={c.key}>
                         {c.name}
                       </option>
                     ))}
-                  </select>
-                </label>
-                <p>
-                  {cashAccounts.length
-                    ? 'Transfers cash to this wallet without counting it as spending.'
-                    : 'Add a cash wallet in Wallets to record a withdrawal.'}
-                </p>
-              </>
-            ) : (
+                </select>
+              </label>
+            )}
+            {draft.kind === 'income' && (
+              <label className="block">
+                Income category
+                <select
+                  className="input"
+                  value={draft.incomeCategory}
+                  onChange={(e) => change({ incomeCategory: e.target.value as CategoryIncome })}
+                >
+                  {INCOME_CATEGORIES.filter((c) => c !== 'Loan Settle').map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {draft.kind === 'expense' && (
               <label className="block">
                 Category
                 <select
@@ -284,10 +490,24 @@ export default function BankSmsImport({
                 !!short ||
                 !!mismatch ||
                 (!!duplicate && !confirmed) ||
-                (withdrawal && !draft.wallet)
+                ((withdrawal || transfer) && !wallet) ||
+                !!excess ||
+                (repayment && !selected)
               }
             >
-              {withdrawal ? 'Save withdrawal' : 'Save expense'}
+              {withdrawal
+                ? 'Save withdrawal'
+                : draft.kind === 'expense'
+                  ? 'Save expense'
+                  : draft.kind === 'income'
+                    ? 'Save income'
+                    : repayment
+                      ? 'Save repayment'
+                      : transfer
+                        ? 'Save transfer'
+                        : draft.kind
+                          ? 'Save loan'
+                          : 'Choose purpose'}
             </button>
           </form>
         )}

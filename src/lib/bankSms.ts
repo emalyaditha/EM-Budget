@@ -57,13 +57,13 @@ export function parseBankSms(raw: string) {
   if (raw.length > 2000) return null;
   const text = raw.replace(/\s+/g, ' ').trim();
   if (
-    /\b(?:otp|one[- ]time|verification code|passcode|security code|pin|declined|unsuccessful|failed|rejected|reversed|refund(?:ed)?|cancelled|canceled|credited|pending|reversal)\b/i.test(
+    /\b(?:otp|one[- ]time|verification code|passcode|security code|pin|declined|unsuccessful|failed|rejected|reversed|refund(?:ed)?|cancelled|canceled|pending|reversal)\b/i.test(
       text,
     )
   )
     return null;
   if (
-    /\b(?:not debited|unsuccessful|not successful|was not processed|credit alert|deposit|received|do not share)\b/i.test(
+    /\b(?:not debited|unsuccessful|not successful|was not processed|not credited|not received|do not share)\b/i.test(
       text,
     )
   )
@@ -76,9 +76,23 @@ export function parseBankSms(raw: string) {
   const withdrawal = /\b(?:withdraw(?:n|al)?|wdr|w\/d|withdrew|cash w\/d|atm\s*(?:cash|wd|w\/d)|cash advance)\b/i.test(
     body,
   );
-  const expense =
-    /\b(?:spent|purchase[d]?|paid|payment|pos|debited|debit transaction|charged|used|txn|transaction)\b/i.test(body);
-  const kind = withdrawal || (/\batm\b/i.test(body) && expense) ? 'withdrawal' : expense ? 'expense' : '';
+  const credit = /\b(?:credited|credit alert|received|deposit(?:ed)?|salary|inward|incoming|money in|cr)\b/i.test(body);
+  const debit = /\b(?:debited|sent|outward|outgoing|money out|dr|transferred to)\b/i.test(body);
+  const purchase = /\b(?:spent|purchase[d]?|paid|payment|pos|charged|used)\b/i.test(body);
+  const direction = credit && debit ? '' : credit ? 'in' : debit || withdrawal || purchase ? 'out' : '';
+  // A bank can tell us which way funds moved. Only the user knows why.
+  const kind =
+    direction === 'in'
+      ? /\bsalary\b/i.test(body)
+        ? 'income'
+        : ''
+      : direction === 'out'
+        ? withdrawal || /\batm\b/i.test(body)
+          ? 'withdrawal'
+          : purchase && !/\b(?:loan|transfer|repayment|paid to)\b/i.test(body)
+            ? 'expense'
+            : ''
+        : '';
   const amounts = [
     ...body.matchAll(
       /(?:\b(LKR|Rs|USD|INR|EUR|GBP|AUD|AED|JPY|SAR)(?![a-z])\.?|([$€£₹¥]))\s*:?\s*(\d(?:[\d,]*\d)?(?:\.\d+)?)/gi,
@@ -89,7 +103,9 @@ export function parseBankSms(raw: string) {
   const amountMatch = amounts[0];
   const number =
     amountMatch?.[3] ??
-    body.match(/\b(?:amount|amt|debited by|spent|paid)\s*[:=]?\s*(\d(?:[\d,]*\d)?(?:\.\d+)?)/i)?.[1] ??
+    body.match(
+      /\b(?:amount|amt|debited by|credited by|received|sent|spent|paid)\s*[:=]?\s*(\d(?:[\d,]*\d)?(?:\.\d+)?)/i,
+    )?.[1] ??
     '';
   const amount = /^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d{1,2})?$/.test(number)
     ? number.replaceAll(',', '')
@@ -102,7 +118,7 @@ export function parseBankSms(raw: string) {
   const merchant =
     [
       ...body.matchAll(
-        /\b(?:merchant(?: name)?(?:\s*[:=-]\s*|\s+)|(?:at|to|from)\s*[:=-]?\s+)([^,;\n]*?)(?=\s+(?:on|using|via|with|for|at|ref(?:erence)?|card|auth|txn|a\/c|LKR|Rs|USD|INR|date|time|tel|call|from|approval|balance|hotline|\d{1,4}[:/-])\b|[,;]|$)/gi,
+        /\b(?:merchant(?: name)?(?:\s*[:=-]\s*|\s+)|(?:at|to|from|by)\s*[:=-]?\s+)([^,;\n]*?)(?=\s+(?:on|using|via|with|for|at|ref(?:erence)?|card|auth|txn|a\/c|LKR|Rs|USD|INR|date|time|tel|call|from|via|towards|for|approval|balance|hotline|\d{1,4}[:/-])\b|[,;]|$)/gi,
       ),
     ]
       .map((m) => m[1].replace(/[.\s-]+$/, '').trim())
@@ -114,6 +130,7 @@ export function parseBankSms(raw: string) {
       ) ?? '';
   if (!kind && !amount) return null;
   return {
+    direction,
     bank: bankName(text),
     kind,
     merchant,

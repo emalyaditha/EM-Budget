@@ -1,7 +1,7 @@
 /**
  * Credit-card cycle rollover helpers.
  *
- * Implements the Sampath official minimum-payment rule:
+ * Implements the legacy minimum-payment rule:
  *   - 5% of the Total Outstanding, or
  *   - 5% of the Credit Limit PLUS the amount by which the Outstanding
  *     exceeds the Credit Limit, when the Outstanding is over the limit,
@@ -109,7 +109,7 @@ export function cycleWindowStart(dueDate: string): string {
 }
 
 /**
- * Computes the minimum payment due per the Sampath official rule.
+ * Computes the minimum payment due per the legacy rule.
  *
  * - Positive/zero balance (no debt) -> 0.
  * - Under the credit limit -> 5% of the outstanding balance.
@@ -237,7 +237,7 @@ export function interestForCycle(balance: number, aprPercent: number, days: numb
 }
 
 /**
- * Late payment fee per the Sampath official tariff: Rs. 1,200 or 5% of the
+ * Late payment fee per the legacy tariff: Rs. 1,200 or 5% of the
  * minimum amount due, whichever is higher. Returns 0 when no minimum is set.
  */
 export function latePaymentFee(minPayment?: number): number {
@@ -293,7 +293,7 @@ interface CycleRolloverResult {
  *
  * - Interest applies to any carried (revolving) balance at the stored APR,
  *   computed on a daily basis over the cycle's length and added to the balance.
- * - If the minimum wasn't paid during the ended cycle, the Sampath late
+ * - If the minimum wasn't paid during the ended cycle, the legacy late
  *   payment fee (Rs. 1,200 or 5% of the minimum, whichever is higher) is also
  *   added to the balance.
  * - The charges are returned as CycleChargeDraft entries (the caller persists
@@ -310,7 +310,8 @@ export function runCycleRollover(
   transactions: Transaction[],
   today: string,
 ): CycleRolloverResult | undefined {
-  if (!card.dueDate) return undefined;
+  // Statement-managed cards use estimates only. Never manufacture bank charges or new due dates.
+  if (card.statementFees || !card.dueDate) return undefined;
   const cycleEnd = deductionDate(card.dueDate);
   if (today < cycleEnd) return undefined;
 

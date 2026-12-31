@@ -30,7 +30,15 @@ export interface Charge {
   description?: string;
 }
 
+export interface StatementFees {
+  lateFloor: number;
+  latePercent: number;
+  advanceFloor: number;
+  advancePercent: number;
+  overLimit: number;
+}
 export interface BankCard {
+  statementFees?: StatementFees;
   id: string;
   cardName: string;
   bankName: string;
@@ -178,7 +186,7 @@ export interface LoanGiven {
   remainingAmount: number;
   dateGiven: string;
   sourceAccountId: string;
-  sourceAccountType: 'cash' | 'card';
+  sourceAccountType: 'cash' | 'card' | 'opening';
   sourceAccountName: string;
   status: 'Active' | 'Partially Settled' | 'Settled';
   notes: string;

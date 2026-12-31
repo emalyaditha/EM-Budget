@@ -121,7 +121,7 @@ export default function Dashboard({
     const bCategoryLower = b.category.toLowerCase().trim();
     const matchingTx = state.transactions.filter((t) => {
       if (!t.category) return false;
-      return t.category.toLowerCase().trim() === bCategoryLower && (t.type === 'expense' || t.amount < 0);
+      return t.category.toLowerCase().trim() === bCategoryLower && t.type === 'expense';
     });
     const txSpentSum = matchingTx.reduce((sum, t) => sum + Math.abs(t.amount), 0);
     const matchingSubs = (state.subscriptions || []).filter((s) => {
@@ -181,7 +181,7 @@ export default function Dashboard({
   const donutData = useMemo(() => {
     const byCat = new Map<string, number>();
     for (const t of state.transactions) {
-      const isExpense = t.type === 'expense' || (typeof t.amount === 'number' && t.amount < 0);
+      const isExpense = t.type === 'expense';
       if (!isExpense) continue;
       if (!t.date || !t.date.startsWith(monthPrefix)) continue;
       const cat = (t.category || 'Other').trim() || 'Other';
@@ -202,35 +202,40 @@ export default function Dashboard({
   }, [state.transactions]);
 
   const recentActivity = useMemo(() => {
+    const linked = new Set(state.transactions.map((t) => t.referenceId));
     const combined: ActivityLogItem[] = [
       ...state.transactions.map((t, idx) => ({ ...t, logType: 'transaction' as const, originalIdx: idx })),
-      ...state.loansGiven.map((l, idx) => ({
-        id: l.id,
-        type: 'expense' as const,
-        title: `Loan Given: ${l.borrowerName}`,
-        amount: l.totalAmount,
-        date: l.dateGiven,
-        category: 'Loan',
-        logType: 'loan' as const,
-        accountType: l.sourceAccountType,
-        updated_at: l.updated_at || l.updatedAt,
-        updatedAt: l.updated_at || l.updatedAt,
-        originalIdx: idx,
-      })),
-      ...state.loansGiven.flatMap((l, lIdx) =>
-        l.settlements.map((s, sIdx) => ({
-          id: s.id,
-          type: 'income' as const,
-          title: `Loan Settle: ${l.borrowerName}`,
-          amount: s.amount,
-          date: s.date,
-          category: 'Loan Settle',
-          logType: 'settlement' as const,
-          accountType: s.receivedInType,
-          updated_at: s.updated_at || s.updatedAt,
-          updatedAt: s.updated_at || s.updatedAt,
-          originalIdx: lIdx * 100 + sIdx,
+      ...state.loansGiven
+        .filter((l) => l.sourceAccountType !== 'opening' && !linked.has(l.id))
+        .map((l, idx) => ({
+          id: l.id,
+          type: 'expense' as const,
+          title: `Loan Given: ${l.borrowerName}`,
+          amount: l.totalAmount,
+          date: l.dateGiven,
+          category: 'Loan',
+          logType: 'loan' as const,
+          accountType: l.sourceAccountType,
+          updated_at: l.updated_at || l.updatedAt,
+          updatedAt: l.updated_at || l.updatedAt,
+          originalIdx: idx,
         })),
+      ...state.loansGiven.flatMap((l, lIdx) =>
+        l.settlements
+          .filter((s) => !linked.has(s.id))
+          .map((s, sIdx) => ({
+            id: s.id,
+            type: 'deposit' as const,
+            title: `Loan Settle: ${l.borrowerName}`,
+            amount: s.amount,
+            date: s.date,
+            category: 'Loan Settle',
+            logType: 'settlement' as const,
+            accountType: s.receivedInType,
+            updated_at: s.updated_at || s.updatedAt,
+            updatedAt: s.updated_at || s.updatedAt,
+            originalIdx: lIdx * 100 + sIdx,
+          })),
       ),
     ];
     return combined

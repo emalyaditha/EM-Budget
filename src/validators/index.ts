@@ -30,7 +30,16 @@ export const CashAccountSchema = z.object({
 });
 
 // 2. BankCard Schema
+const feeValue = z.number().finite().nonnegative();
+export const StatementFeesSchema = z.object({
+  lateFloor: feeValue,
+  latePercent: feeValue.max(100),
+  advanceFloor: feeValue,
+  advancePercent: feeValue.max(100),
+  overLimit: feeValue,
+});
 export const BankCardSchema = z.object({
+  statementFees: StatementFeesSchema.optional(),
   id: z.string().min(1, 'ID is required'),
   cardName: z
     .string()

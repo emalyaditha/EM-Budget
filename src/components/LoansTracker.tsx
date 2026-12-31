@@ -57,6 +57,7 @@ export default function LoansTracker({
   const [borrowerName, setBorrowerName] = useState('');
   const [totalAmount, setTotalAmount] = useState('');
   const [dateGiven, setDateGiven] = useState(todayLocal());
+  const [opening, setOpening] = useState(false);
   const [sourceAccountId, setSourceAccountId] = useState('');
   const [sourceAccountType, setSourceAccountType] = useState<'cash' | 'card'>('cash');
   const [giveLoanBankCharge, setGiveLoanBankCharge] = useState('');
@@ -85,16 +86,19 @@ export default function LoansTracker({
         balance: acc.balance,
         type: 'cash' as const,
       })),
-      ...cards.map((c) => ({
-        id: c.id,
-        name: `${c.bankName} - ${c.cardName} (${c.cardType})`,
-        balance: c.currentBalance,
-        type: 'card' as const,
-      })),
+      ...cards
+        .filter((c) => !c.isCanceled && !c.isFrozen)
+        .map((c) => ({
+          id: c.id,
+          name: `${c.bankName} - ${c.cardName} (${c.cardType})`,
+          balance: c.currentBalance,
+          type: 'card' as const,
+        })),
     ],
     [cashAccounts, cards],
   );
 
+  const isOpening = opening || availableAccounts.length === 0;
   // availableAccounts is memoized so the default-source effects below stay stable
   // across renders and only re-run when the account list actually changes.
 
@@ -142,27 +146,32 @@ export default function LoansTracker({
       return;
     }
     const selectedAcc = availableAccounts.find((a) => a.id === sourceAccountId && a.type === sourceAccountType);
-    const sourceName = selectedAcc ? selectedAcc.name : 'Unknown Account';
-    const chargeVal = sourceAccountType === 'card' ? parseFloat(giveLoanBankCharge) || 0 : 0;
+    if (!isOpening && !selectedAcc) {
+      showToast('error', 'Choose an account or an opening balance.');
+      return;
+    }
+    const sourceName = isOpening ? 'Opening balance' : selectedAcc!.name;
+    const chargeVal = !isOpening && sourceAccountType === 'card' ? parseFloat(giveLoanBankCharge) || 0 : 0;
     onAddLoan(
       {
         borrowerName: borrowerName.trim(),
         totalAmount: parseFloat(totalAmount),
         dateGiven,
-        sourceAccountId,
-        sourceAccountType,
+        sourceAccountId: isOpening ? '' : sourceAccountId,
+        sourceAccountType: isOpening ? 'opening' : sourceAccountType,
         sourceAccountName: sourceName,
         notes: notes.trim() || 'No notes.',
       },
       chargeVal,
     );
+    setOpening(false);
     setBorrowerName('');
     setTotalAmount('');
     setGiveLoanBankCharge('');
     setNotes('');
     setIsGivingLoan(false);
     setErrors({});
-    showToast('success', 'Loan recorded.');
+    showToast('success', isOpening ? 'Opening balance recorded.' : 'Loan recorded.');
   };
 
   const handleSettleSubmit = (e: React.FormEvent) => {
@@ -181,7 +190,11 @@ export default function LoansTracker({
       return;
     }
     const destAcc = availableAccounts.find((a) => a.id === receivedInId && a.type === receivedInType);
-    const destName = destAcc ? destAcc.name : 'Unknown Account';
+    if (!destAcc) {
+      setSettlementError('Choose a wallet or card to receive this payment.');
+      return;
+    }
+    const destName = destAcc.name;
     const chargeVal = receivedInType === 'card' ? parseFloat(settleLoanBankCharge) || 0 : 0;
     onAddSettlement(settlingLoanId, amt, receivedInId, receivedInType, destName, chargeVal);
     setSettlementAmount('');
@@ -199,7 +212,11 @@ export default function LoansTracker({
       return;
     }
     const selectedAcc = availableAccounts.find((a) => a.id === increaseSourceId && a.type === increaseSourceType);
-    const sourceName = selectedAcc ? selectedAcc.name : 'Unknown Account';
+    if (!selectedAcc) {
+      setIncreaseError('Choose a wallet or card to lend more.');
+      return;
+    }
+    const sourceName = selectedAcc.name;
     const chargeVal = increaseSourceType === 'card' ? parseFloat(increaseLoanBankCharge) || 0 : 0;
     if (selectedAcc && selectedAcc.balance < amt + chargeVal) {
       setIncreaseError(
@@ -224,7 +241,7 @@ export default function LoansTracker({
 
   const handleDeleteLoanClick = (loanId: string, name: string) => {
     showConfirm({
-      message: `Remove loan tracker for "${name}"?`,
+      message: `Remove loan tracker for "${name}" and reverse its recorded account movements? Opening balances are never refunded.`,
       onConfirm: () => {
         onDeleteLoan(loanId);
         showToast('info', 'Loan tracker removed.');
@@ -273,7 +290,7 @@ export default function LoansTracker({
 
       {isGivingLoan && (
         <form onSubmit={handleGiveLoanSubmit} className="card p-6 space-y-4">
-          <p className="eyebrow">Dispatch agreement</p>
+          <p className="eyebrow">{isOpening ? 'Opening loan balance' : 'Record a loan'}</p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="eyebrow block mb-2">Borrower</label>
@@ -292,7 +309,9 @@ export default function LoansTracker({
               )}
             </div>
             <div>
-              <label className="eyebrow block mb-2">Amount ({currency})</label>
+              <label className="eyebrow block mb-2">
+                {isOpening ? 'Amount still owed' : 'Amount'} ({currency})
+              </label>
               <input
                 type="number"
                 step="any"
@@ -311,27 +330,34 @@ export default function LoansTracker({
             <div>
               <label className="eyebrow block mb-2">Debit from</label>
               <select
-                value={`${sourceAccountId}:${sourceAccountType}`}
+                aria-label="Debit from"
+                value={isOpening ? 'opening' : `${sourceAccountId}:${sourceAccountType}`}
                 onChange={(e) => {
+                  setOpening(e.target.value === 'opening');
+                  setGiveLoanBankCharge('');
+                  if (e.target.value === 'opening') return;
                   const [id, type] = e.target.value.split(':');
                   setSourceAccountId(id);
                   setSourceAccountType(type as 'cash' | 'card');
                 }}
                 className="input"
               >
-                {availableAccounts.length === 0 ? (
-                  <option>No accounts</option>
-                ) : (
-                  availableAccounts.map((acc) => (
-                    <option key={`${acc.id}:${acc.type}`} value={`${acc.id}:${acc.type}`}>
-                      {acc.name} ({currency} {acc.balance.toLocaleString()})
-                    </option>
-                  ))
-                )}
+                <option value="opening">Opening balance - no account</option>
+                {availableAccounts.map((acc) => (
+                  <option key={`${acc.id}:${acc.type}`} value={`${acc.id}:${acc.type}`}>
+                    {acc.name} ({currency} {acc.balance.toLocaleString()})
+                  </option>
+                ))}
               </select>
             </div>
           </div>
-          {sourceAccountType === 'card' && sourceAccountId && (
+          {isOpening && (
+            <p className="text-sm text-[var(--ink-2)]">
+              Enter the unpaid amount from an earlier loan. No wallet or card will be debited. Future repayments will
+              reduce this balance.
+            </p>
+          )}
+          {!isOpening && sourceAccountType === 'card' && sourceAccountId && (
             <div className="card-flat !p-3 space-y-2">
               <label className="eyebrow block">Card charge ({currency})</label>
               <input
@@ -346,7 +372,7 @@ export default function LoansTracker({
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="eyebrow block mb-2">Date lent</label>
+              <label className="eyebrow block mb-2">{isOpening ? 'Balance as of' : 'Date lent'}</label>
               <input type="date" className="input" value={dateGiven} onChange={(e) => setDateGiven(e.target.value)} />
               {errors.dateGiven && (
                 <p className="mono text-[11px] mt-1" style={{ color: 'var(--danger)' }}>
@@ -377,7 +403,7 @@ export default function LoansTracker({
               Cancel
             </button>
             <button type="submit" className="btn-primary">
-              Authorize & log
+              {isOpening ? 'Save opening balance' : 'Authorize & log'}
             </button>
           </div>
         </form>
@@ -466,6 +492,7 @@ export default function LoansTracker({
                         </button>
                       )}
                       <button
+                        aria-label={'Delete loan for ' + loan.borrowerName}
                         onClick={() => handleDeleteLoanClick(loan.id, loan.borrowerName)}
                         className="w-10 h-10 rounded-full grid place-items-center"
                         style={{ border: '1px solid var(--line)' }}

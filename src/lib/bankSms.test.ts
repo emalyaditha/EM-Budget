@@ -44,7 +44,7 @@ describe('Bank alert import', () => {
     'OTP',
     'declined',
     'failed',
-    'credited',
+    'not credited',
     'refund',
     'reversed',
     'pending',
@@ -81,4 +81,16 @@ describe('Bank alert import', () => {
     expect(matchCard([{ ...card, isCanceled: true }], 'HNB', '1234')).toBe('');
     expect(matchCard([card], '', '')).toBe('');
   });
+});
+
+it.each([
+  ['HNB credited LKR 1,200 from Alex on 01/04/2026', 'in', '', 'Alex'],
+  ['HNB sent LKR 500 to Chris on 01/04/2026', 'out', '', 'Chris'],
+  ['BOC salary credited Rs. 12000', 'in', 'income', ''],
+  ['HNB received LKR 200 from Alex', 'in', '', 'Alex'],
+  ['HNB debited LKR 500', 'out', '', ''],
+  ['LKR 500 cash deposit', 'in', '', ''],
+  ['LKR 500 transfer', '', '', ''],
+])('separates direction from purpose for %s', (message, direction, kind, merchant) => {
+  expect(parseBankSms(message)).toMatchObject({ direction, kind, merchant });
 });
