@@ -93,7 +93,15 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
     verify(await stored(page));
     expect(await page.evaluate(() => localStorage.getItem('cashflow_manager_state_dirty_owner_v1'))).toBeNull();
   }
+  // The RPC committed, but the mobile browser missed the acknowledgement.
+  await phone.evaluate(() => {
+    localStorage.setItem('cashflow_manager_state_dirty_owner_v1', 'sync@example.com');
+    localStorage.setItem('cashflow_base_v1:sync@example.com', 'previous');
+  });
   await phone.reload();
+  await expect
+    .poll(() => phone.evaluate(() => localStorage.getItem('cashflow_manager_state_dirty_owner_v1')))
+    .toBeNull();
   await expect(phone.getByRole('button', { name: 'Ledger', exact: true })).toBeVisible();
   verify(await stored(phone));
   expect(writes).toBe(1);
@@ -120,5 +128,23 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
   await page.getByRole('button', { name: 'Pull', exact: true }).click();
   await expect(page.getByText(/Unsynced changes on this device/)).toBeVisible();
   expect((await stored(page)).transactions).toHaveLength(2);
+  await page.getByRole('button', { name: 'Close settings' }).click();
+  await page.getByRole('button', { name: 'Review differences' }).click();
+  await expect(page.getByText('2 transactions · 1 new or changed')).toBeVisible();
+  await expect(page.getByText('1 transaction · 0 new or changed')).toBeVisible();
+  expect(writes).toBe(1);
+  cloud = Object.assign({}, cloud, { syncRevision: 'changed-again' });
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Back up this device and load cloud' }).click();
+  await expect(page.getByText(/The cloud copy changed again/)).toBeVisible();
+  expect((await stored(page)).transactions).toHaveLength(2);
+  await page.getByRole('button', { name: 'Review differences' }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Back up this device and load cloud' }).click();
+  expect((await download).suggestedFilename()).toMatch(/backup.*json/);
+  await expect.poll(async () => (await stored(page)).transactions.length).toBe(1);
+  verify(await stored(page));
+  expect(writes).toBe(1);
   await phone.close();
 });

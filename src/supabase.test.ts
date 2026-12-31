@@ -581,6 +581,20 @@ describe('supabase.ts — sync functions', () => {
       expect((await syncStateToSupabase(email, makeTestState())).success).toBe(true);
       expect(isStateDirty(email)).toBe(true);
     });
+    it('acknowledges a committed mobile edit after restart without uploading again', async () => {
+      const email = 'test@example.com';
+      const client = getSupabaseClient() as unknown as MockSupabaseClient;
+      const chain = createChain();
+      client.from.mockReturnValue(chain);
+      const localAtLogin = makeTestState();
+      markStateDirty(email);
+      chain.maybeSingle.mockResolvedValue({
+        data: { state: { syncRevision: 'saved', ...localAtLogin, userProfile: { email, name: 'Test' } } },
+      });
+      expect((await syncStateFromSupabase(email, { localAtLogin })).success).toBe(true);
+      expect(isStateDirty(email)).toBe(false);
+      expect(client.rpc).not.toHaveBeenCalled();
+    });
     it('blocks stale writes and retains local edits across a conflicting pull', async () => {
       const email = 'test@example.com';
       const client = getSupabaseClient() as unknown as MockSupabaseClient;
@@ -591,7 +605,7 @@ describe('supabase.ts — sync functions', () => {
       expect((await syncStateFromSupabase(email)).success).toBe(true);
       beginEdit(email);
       chain.maybeSingle.mockResolvedValue({ data: { state: { ...state, syncRevision: 'v2' } } });
-      expect((await syncStateToSupabase(email, { ...state, currency: 'USD' })).success).toBe(false);
+      expect((await syncStateToSupabase(email, { ...state, currency: 'LKR' })).success).toBe(false);
       expect(client.rpc).not.toHaveBeenCalled();
       expect((await syncStateFromSupabase(email)).success).toBe(false);
       expect(isStateDirty(email)).toBe(true);

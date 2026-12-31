@@ -103,7 +103,8 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { logger } from './lib/logger';
 import { deriveSyncStatus, type SyncPhase } from './lib/syncStatus';
 
-import { beginEdit } from './lib/ledgerVersion';
+import { beginEdit, conflictMessage } from './lib/ledgerVersion';
+import SyncReview from './components/SyncReview';
 
 const LEDGER_COLLECTION_FIELDS = [
   'cashAccounts',
@@ -518,7 +519,8 @@ export default function App() {
           // pull with retry backoff routinely took 10s+ on slow links). The
           // sync safety guard (isEmailLoadedFromCloud) still blocks auto-push
           // until a pull succeeds, so painting early cannot clobber cloud data.
-          const localState = migrateStateCards(loadStateFromStorage(DEFAULT_APP_STATE, email));
+          const localAtLogin = loadStateFromStorage(DEFAULT_APP_STATE, email);
+          const localState = migrateStateCards(localAtLogin);
           setState(localState);
           setIsUnlocked(true);
           setIsCheckingAuth(false);
@@ -533,7 +535,10 @@ export default function App() {
             try {
               await ensureSupabaseConfigFromBackend();
 
-              const result = await syncStateFromSupabase(email);
+              const result = await syncStateFromSupabase(email, {
+                localAtLogin,
+                isCurrent: () => generation === ledgerGeneration.current,
+              });
               if (generation !== ledgerGeneration.current) return;
               hydrationInFlight.current = false;
               if (result.success && result.state) {
@@ -3605,6 +3610,13 @@ export default function App() {
     };
   });
 
+  const applyCloudLedger = (cloud: AppState) => {
+    ledgerGeneration.current++;
+    hydrationInFlight.current = false;
+    setState(migrateStateCards(cloud));
+    setRealtimeSyncStatus('synced');
+    setRealtimeSyncError(null);
+  };
   // Minimal auth gate — center card with mono
   if (isCheckingAuth) {
     return (
@@ -3842,7 +3854,8 @@ export default function App() {
                 // FAST PAINT: unlock right away from the local mirror, then let
                 // the cloud sync land in the background (same pattern as the
                 // mount boot gate). Keep pending local edits intact.
-                const localState = migrateStateCards(loadStateFromStorage(DEFAULT_APP_STATE, email));
+                const localAtLogin = loadStateFromStorage(DEFAULT_APP_STATE, email);
+                const localState = migrateStateCards(localAtLogin);
                 setState(localState);
                 setIsUnlocked(true);
                 setActiveTab('dashboard');
@@ -3852,7 +3865,10 @@ export default function App() {
                 void (async () => {
                   try {
                     await ensureSupabaseConfigFromBackend();
-                    const result = await syncStateFromSupabase(email);
+                    const result = await syncStateFromSupabase(email, {
+                      localAtLogin,
+                      isCurrent: () => generation === ledgerGeneration.current,
+                    });
                     if (generation !== ledgerGeneration.current) return;
                     hydrationInFlight.current = false;
                     if (result.success && result.state) {
@@ -3925,6 +3941,9 @@ export default function App() {
                       {realtimeSyncError ||
                         'Your changes may only be on this device. Check Settings before continuing.'}
                     </p>
+                    {realtimeSyncError === conflictMessage && (
+                      <SyncReview key={userEmail} email={userEmail} local={state} onLoad={applyCloudLedger} />
+                    )}
                     <button className="btn-ghost" onClick={() => exportStateAsJSON(state, userEmail)}>
                       Export local backup
                     </button>
@@ -4224,13 +4243,7 @@ export default function App() {
                 {isSettingsOpen && (
                   <React.Suspense fallback={null}>
                     <SettingsModal
-                      onCloudLoaded={(cloud) => {
-                        ledgerGeneration.current++;
-                        hydrationInFlight.current = false;
-                        setState(migrateStateCards(cloud));
-                        setRealtimeSyncStatus('synced');
-                        setRealtimeSyncError(null);
-                      }}
+                      onCloudLoaded={applyCloudLedger}
                       onLedgerWiped={(empty) => {
                         ledgerGeneration.current++;
                         hydrationInFlight.current = false;

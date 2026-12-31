@@ -14,6 +14,7 @@ import {
   readSnapshot,
   rememberVersion,
   resetVersions,
+  sameLedger,
 } from './lib/ledgerVersion';
 import { clearStateDirty, clearTombstones, markStateDirty, generateUniqueId, isStateDirty } from './utils';
 
@@ -564,8 +565,11 @@ export async function syncStateToSupabase(
       if (!wipe && editId(cacheKey) !== originalEdit)
         return { success: false, error: 'A newer local edit is waiting to sync.' };
       if (!wipe && lastSyncedStatesCache[cacheKey] === currentStateString) {
-        if ((await readSnapshot(client, email)).version !== (expectedVersion(cacheKey) ?? 'empty'))
-          return { success: false, error: conflictMessage };
+        const remote = await readSnapshot(client, email);
+        if (remote.version !== (expectedVersion(cacheKey) ?? 'empty')) {
+          if (!sameLedger(state, remote.state, cacheKey)) return { success: false, error: conflictMessage };
+          rememberVersion(cacheKey, remote.version);
+        }
         return confirm();
       }
       // 1. Map all arrays for modern transactional database sync
@@ -799,12 +803,17 @@ export async function syncStateToSupabase(
         p_installment_payments: recordsInstPayments,
       };
 
+      let committedVersion = revision;
       try {
         const conflict = await retryWithBackoff(
           async () => {
             const remote = await readSnapshot(client, email);
             if (remote.version === revision) return; // response lost after commit
-            if (!wipe && remote.version !== sanitizedState.syncParent) return conflictMessage;
+            if (!wipe && remote.version !== sanitizedState.syncParent) {
+              if (!sameLedger(state, remote.state, cacheKey)) return conflictMessage;
+              committedVersion = remote.version;
+              return;
+            }
             if (wipe) sanitizedState.syncParent = remote.version;
             const { data: rpcRes, error: rpcErr } = await client.rpc('sync_complete_ledger', rpcPayload);
             if (rpcErr) {
@@ -833,7 +842,7 @@ export async function syncStateToSupabase(
 
       // The RPC commits the snapshot and relational records together. A second
       // upsert here could overwrite the next device's newer transaction.
-      rememberVersion(cacheKey, revision);
+      rememberVersion(cacheKey, committedVersion);
       return confirm();
     } catch (err) {
       logger.error('Supabase State Push Error:', err);
@@ -916,7 +925,13 @@ function mapDatabaseResultToState(item: Record<string, unknown>): Record<string,
  */
 export async function syncStateFromSupabase(
   email: string,
-  options: { replacePending?: boolean; manual?: boolean; isCurrent?: () => boolean } = {},
+  options: {
+    replacePending?: boolean;
+    manual?: boolean;
+    isCurrent?: () => boolean;
+    reviewedVersion?: string;
+    localAtLogin?: AppState;
+  } = {},
 ): Promise<{ success: boolean; state?: AppState; error?: string }> {
   const client = getSupabaseClient();
   if (!client) {
@@ -945,9 +960,19 @@ export async function syncStateFromSupabase(
           (options.manual && (started !== editId(cacheKey) || (!options.replacePending && isStateDirty(email))))
         )
           return { success: false, error: 'The ledger changed during pull. Please try again.' };
-        if (!options.replacePending && !canAcceptPull(cacheKey, version))
+        if (options.reviewedVersion !== undefined && options.reviewedVersion !== version)
+          return { success: false, error: 'The cloud copy changed again. Review the latest copy first.' };
+        // A mobile browser can close after commit and before the response.
+        // Only acknowledge the exact login copy if no edit intervened.
+        const alreadySaved =
+          options.localAtLogin &&
+          started === undefined &&
+          editId(cacheKey) === undefined &&
+          isStateDirty(email) &&
+          sameLedger(options.localAtLogin, snapshot, cacheKey);
+        if (!options.replacePending && !alreadySaved && !canAcceptPull(cacheKey, version))
           return { success: false, error: conflictMessage };
-        if (options.replacePending) {
+        if (options.replacePending || alreadySaved) {
           clearStateDirty(email);
           clearTombstones(email);
         }

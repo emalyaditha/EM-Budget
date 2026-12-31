@@ -4,7 +4,7 @@ import { generateUniqueId, isStateDirty, markStateDirty } from '../utils';
 import { withTimeout } from './api';
 
 export const conflictMessage =
-  'The cloud ledger changed on another device. Your changes are still local. Export a JSON backup in Settings before loading the cloud copy.';
+  'The cloud ledger changed. This device has pending edits. Review both copies before choosing which to use.';
 const bases = new Map<string, string>();
 const edits = new Map<string, string>();
 const storageKey = (key: string) => 'cashflow_base_v1:' + key;
@@ -62,4 +62,33 @@ export async function readSnapshot(client: SupabaseClient, email: string) {
     throw new Error('Invalid cloud ledger. Local data retained.');
   const version = typeof state.syncRevision === 'string' ? state.syncRevision : 'legacy:' + data.updated_at;
   return { version, state: state as Partial<AppState> };
+}
+
+// PostgreSQL JSONB can reorder object keys. Keep array order and all ledger
+// fields significant, including balances, payment links and deletion history.
+export function comparable(value: unknown): string {
+  return JSON.stringify(value, (_, item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    return Object.fromEntries(
+      Object.keys(item)
+        .sort()
+        .map((key) => [key, item[key]]),
+    );
+  });
+}
+
+export function sameLedger(local: AppState, remote: Partial<AppState> | null, email: string) {
+  if (
+    !remote ||
+    local.userProfile?.email?.trim().toLowerCase() !== email ||
+    remote.userProfile?.email?.trim().toLowerCase() !== email
+  )
+    return false;
+  function content(ledger: Partial<AppState>) {
+    const copy = { ...ledger, pinCode: '' };
+    Reflect.deleteProperty(copy, 'syncRevision');
+    Reflect.deleteProperty(copy, 'syncParent');
+    return comparable(copy);
+  }
+  return content(local) === content(remote);
 }
