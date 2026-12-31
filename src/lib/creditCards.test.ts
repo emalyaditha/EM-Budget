@@ -1,3 +1,4 @@
+import { estimateFees, sampleSampathFees } from './statementFees';
 import { describe, it, expect } from 'vitest';
 import {
   advanceDueDate,
@@ -564,5 +565,32 @@ describe('paymentsInCycle with statement close anchor', () => {
   it('excludes payments before the anchored window start', () => {
     const txs: Transaction[] = [makeTx({ amount: 3000, date: '2026-07-01' })];
     expect(paymentsInCycle(txs, 'card-1', '2026-09-07', '2026-08-15')).toBe(0);
+  });
+});
+
+describe('statement estimates', () => {
+  it('keeps an estimate out of the ledger after the due date', () => {
+    expect(
+      runCycleRollover(
+        makeCard({ statementFees: sampleSampathFees, currentBalance: -50000, minPayment: 2500, apr: 28 }),
+        [],
+        '2026-09-15',
+      ),
+    ).toBeUndefined();
+  });
+  it('uses days carried, minimum due and a separate advance floor', () => {
+    expect(estimateFees(sampleSampathFees, 50000, 28, 2500, 30, 5000)).toEqual({
+      interest: 1150.68,
+      late: 1750,
+      combined: 2900.68,
+      cash: 500,
+    });
+    expect(estimateFees(sampleSampathFees, 0, 28, 40000, 30, 20000)).toEqual({
+      interest: 0,
+      late: 2000,
+      combined: 2000,
+      cash: 900,
+    });
+    expect(estimateFees(sampleSampathFees, 0, 28, 0, 30, 0)).toEqual({ interest: 0, late: 0, combined: 0, cash: 0 });
   });
 });

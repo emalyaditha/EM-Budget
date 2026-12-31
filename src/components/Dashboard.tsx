@@ -206,7 +206,7 @@ export default function Dashboard({
     const combined: ActivityLogItem[] = [
       ...state.transactions.map((t, idx) => ({ ...t, logType: 'transaction' as const, originalIdx: idx })),
       ...state.loansGiven
-        .filter((l) => !linked.has(l.id))
+        .filter((l) => l.sourceAccountType !== 'opening' && !linked.has(l.id))
         .map((l, idx) => ({
           id: l.id,
           type: 'expense' as const,

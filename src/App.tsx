@@ -617,7 +617,8 @@ export default function App() {
                     prev.transactions.length > 0 ||
                     prev.cards.length > 0 ||
                     prev.cashAccounts.length > 0 ||
-                    prev.debts.length > 0;
+                    prev.debts.length > 0 ||
+                    prev.loansGiven.length > 0;
                   // The dirty marker is the durable signal that local holds an
                   // edit the cloud never received (interrupted push). Replacing
                   // on `userEditedDuringHydration` alone only catches edits made
@@ -797,7 +798,7 @@ export default function App() {
   // Automatic credit-card cycle rollover. On the deduction day — the 15th of
   // the month that contains the card's due date (see DEDUCTION_DAY) — the
   // ended cycle closes: revolving interest is applied to any carried balance
-  // and the Sampath late fee (Rs. 1,200 or 5% of the minimum) is added when the
+  // and the legacy late fee (Rs. 1,200 or 5% of the minimum) is added when the
   // minimum went unpaid. The due date advances one month, the minimum is
   // recomputed on the new balance, and the charges are recorded as
   // credit_card_charge transactions. Each card + deduction date rolls exactly
@@ -1494,6 +1495,9 @@ export default function App() {
     };
 
     updateState((prev) => {
+      if (loanData.sourceAccountType === 'opening') {
+        return { ...prev, loansGiven: [...prev.loansGiven, newLoan] };
+      }
       // 1. Deduct funds from selected account
       let updatedCash = [...prev.cashAccounts];
       let updatedCards = [...prev.cards];
@@ -1729,7 +1733,11 @@ export default function App() {
   };
 
   const handleDeleteLoan = (loanId: string) => {
-    recordDeletions(userEmail, [loanId]);
+    const settlementRefs = new Set(state.loansGiven.find((l) => l.id === loanId)?.settlements.map((p) => p.id));
+    const removed = state.transactions
+      .filter((t) => t.referenceId === loanId || settlementRefs.has(t.referenceId || ''))
+      .map((t) => t.id);
+    recordDeletions(userEmail, [loanId, ...removed]);
     updateState((prev) => {
       const loanToDelete = (prev.loansGiven || []).find((l) => l.id === loanId);
       if (!loanToDelete) return prev;
@@ -1744,7 +1752,20 @@ export default function App() {
 
       const totalRefund = loanToDelete.totalAmount + bankCharge;
 
-      if (loanToDelete.sourceAccountType === 'cash') {
+      if (loanToDelete.sourceAccountType === 'opening') {
+        // Only later advances actually left an account. The opening principal never did.
+        for (const tx of prev.transactions) {
+          if (tx.referenceId !== loanId || tx.category !== 'Loan' || !tx.accountId) continue;
+          if (tx.accountType === 'cash')
+            updatedCash = updatedCash.map((c) =>
+              c.id === tx.accountId ? { ...c, balance: addMoney(c.balance, tx.amount) } : c,
+            );
+          if (tx.accountType === 'card')
+            updatedCards = updatedCards.map((c) =>
+              c.id === tx.accountId ? { ...c, currentBalance: addMoney(c.currentBalance, tx.amount) } : c,
+            );
+        }
+      } else if (loanToDelete.sourceAccountType === 'cash') {
         updatedCash = updatedCash.map((c) =>
           c.id === loanToDelete.sourceAccountId ? { ...c, balance: addMoney(c.balance, totalRefund) } : c,
         );
@@ -1782,7 +1803,7 @@ export default function App() {
         date: todayLocal(),
         category: 'Loan Refund',
         accountId: loanToDelete.sourceAccountId,
-        accountType: loanToDelete.sourceAccountType,
+        accountType: loanToDelete.sourceAccountType === 'opening' ? undefined : loanToDelete.sourceAccountType,
         referenceId: loanId,
         updated_at: nowIso,
         updatedAt: nowIso,
@@ -1799,7 +1820,10 @@ export default function App() {
         cashAccounts: updatedCash,
         cards: updatedCards,
         loansGiven: (prev.loansGiven || []).filter((l) => l.id !== loanId),
-        transactions: [refundTransaction, ...updatedTransactions],
+        transactions:
+          loanToDelete.sourceAccountType === 'opening'
+            ? updatedTransactions
+            : [refundTransaction, ...updatedTransactions],
       };
     });
   };
@@ -2858,12 +2882,13 @@ export default function App() {
     const validation = validateData(BankCardSchema, rawCard);
     if (!validation.success) {
       showToast(validation.error, 'error');
-      return;
+      return false;
     }
     updateState((prev) => ({
       ...prev,
       cards: [...prev.cards, validation.data],
     }));
+    return true;
   };
 
   const handleDeleteCard = async (idToDelete: string) => {
@@ -3876,7 +3901,8 @@ export default function App() {
                           prev.transactions.length > 0 ||
                           prev.cards.length > 0 ||
                           prev.cashAccounts.length > 0 ||
-                          prev.debts.length > 0;
+                          prev.debts.length > 0 ||
+                          prev.loansGiven.length > 0;
                         const localAheadOfCloud = userEditedDuringHydration || isStateDirty(email);
                         return hasLocalEdits && localAheadOfCloud
                           ? mergeCloudIntoLocal(cloudState, prev, tombstones)

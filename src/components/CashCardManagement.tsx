@@ -1,3 +1,6 @@
+import StatementEstimate from './StatementEstimate';
+import { sampleSampathFees } from '../lib/statementFees';
+import type { StatementFees } from '../types';
 import React, { useState } from 'react';
 import type { CashAccount, BankCard, Charge } from '../types';
 import {
@@ -23,7 +26,7 @@ interface CashCardManagementProps {
   cards: BankCard[];
   onAddCashAccount: (name: string, balance: number) => void;
   onEditCashAccount: (id: string, newBalance: number) => void;
-  onAddCard: (card: Omit<BankCard, 'id'>) => void;
+  onAddCard: (card: Omit<BankCard, 'id'>) => boolean;
   onDeleteCard: (id: string) => void;
   onDeleteCashAccount: (id: string) => void;
   currency: string;
@@ -172,7 +175,7 @@ function InteractiveBankCard({
                 e.stopPropagation();
                 setEditingCard(card);
                 setEditCardName(card.cardName);
-                setEditCardNumber(card.cardNumber ? card.cardNumber.replace(/\*/g, '').trim() : '');
+                setEditCardNumber(card.cardNumber ? card.cardNumber.replace(/\D/g, '').slice(-4) : '');
                 setEditCardTheme(derivedTheme);
                 setEditCardErrors({});
                 setEditCardSubmitted(false);
@@ -208,7 +211,7 @@ function InteractiveBankCard({
       <div className="flex items-center gap-3 relative z-[1]">
         <div className="card-face-chip shrink-0" />
         <span className="mono text-[12px] tracking-[0.18em] text-white/85 font-medium">
-          {card.cardNumber ? card.cardNumber : '•••• •••• •••• 1234'}
+          {card.cardNumber ? '•••• •••• •••• ' + card.cardNumber.slice(-4) : 'No last digits saved'}
         </span>
       </div>
 
@@ -299,6 +302,7 @@ export default function CashCardManagement({
   const [cardLockedAmount, setCardLockedAmount] = useState('');
   const [cardDueDate, setCardDueDate] = useState('');
   const [cardStatementCloseDate, setCardStatementCloseDate] = useState('');
+  const [fees, setFees] = useState<StatementFees>();
   const [cardApr, setCardApr] = useState('');
   const [cardMinPayment, setCardMinPayment] = useState('');
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
@@ -392,7 +396,7 @@ export default function CashCardManagement({
     if (numStr) {
       const c = numStr.replace(/\s+/g, '');
       if (c && !/^\d+$/.test(c)) errs.number = 'Digits only';
-      else if (c && (c.length < 8 || c.length > 19)) errs.number = '8–19 digits';
+      else if (c && c.length !== 4) errs.number = 'Enter only the last four digits';
     }
     setCardErrors(errs);
     return Object.keys(errs).length === 0;
@@ -445,11 +449,9 @@ export default function CashCardManagement({
     }
     const bal = parseFloat(cardBalance) || 0;
     const lim = cardType === 'Credit' ? parseFloat(cardLimit) || 0 : undefined;
-    let clean = cardNumber.replace(/\s+/g, '');
-    if (clean.length > 0) {
-      clean = clean.length > 4 ? `•••• •••• •••• ${clean.slice(-4)}` : `•••• •••• •••• ${clean}`;
-    } else clean = `•••• •••• •••• ${Math.floor(1000 + Math.random() * 9000)}`;
-    onAddCard({
+    const clean = cardNumber ? '**** ' + cardNumber : undefined;
+    const saved = onAddCard({
+      statementFees: cardType === 'Credit' && /sampath/i.test(bankName) ? fees : undefined,
       cardName: cardName.trim(),
       bankName: bankName.trim(),
       cardType,
@@ -463,6 +465,8 @@ export default function CashCardManagement({
       apr: cardType === 'Credit' && cardApr ? parseFloat(cardApr) : undefined,
       minPayment: cardType === 'Credit' && cardMinPayment ? parseFloat(cardMinPayment) : undefined,
     });
+    if (!saved) return;
+    setFees(undefined);
     setCardName('');
     setBankName('');
     setCardBalance('');
@@ -483,8 +487,7 @@ export default function CashCardManagement({
     if (!name.trim()) errs.name = 'Card name required';
     else if (name.trim().length < 3) errs.name = 'At least 3 chars';
     else if (/[<>{}]/.test(name)) errs.name = 'Invalid chars';
-    const c = numStr.replace(/\s+/g, '').replace(/\*/g, '');
-    if (c && c.length > 0 && !/^\d+$/.test(c)) errs.number = 'Digits only';
+    if (numStr && !/^\d{4}$/.test(numStr)) errs.number = 'Enter only the last four digits';
     setEditCardErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -493,9 +496,7 @@ export default function CashCardManagement({
     setEditCardSubmitted(true);
     if (!editingCard) return;
     if (!validateEditCard(editCardName, editCardNumber)) return;
-    let clean = editCardNumber.replace(/\s+/g, '').replace(/\*/g, '');
-    if (clean.length > 0) clean = clean.length > 4 ? `•••• •••• •••• ${clean.slice(-4)}` : `•••• •••• •••• ${clean}`;
-    else clean = editingCard.cardNumber || `•••• •••• •••• ${Math.floor(1000 + Math.random() * 9000)}`;
+    const clean = editCardNumber ? '**** ' + editCardNumber : undefined;
     onUpdateCard({
       ...editingCard,
       cardName: editCardName.trim(),
@@ -776,6 +777,22 @@ export default function CashCardManagement({
                 Cancel
               </button>
             </div>
+            {['Rs.', 'LKR'].includes(currency) && (
+              <button
+                type="button"
+                className="btn-ghost text-sm"
+                onClick={() => {
+                  setCardType('Credit');
+                  setBankName('Sampath Bank');
+                  setCardName(cardName || 'Sampath Credit');
+                  setCardApr(cardApr || '28');
+                  setFees(sampleSampathFees);
+                  setCardErrors({});
+                }}
+              >
+                Use Sampath credit card setup
+              </button>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="flex flex-col gap-1.5">
                 <label className="eyebrow normal-case">Card nickname</label>
@@ -801,6 +818,10 @@ export default function CashCardManagement({
                   value={bankName}
                   onChange={(e) => {
                     setBankName(e.target.value);
+                    if (fees && !/sampath/i.test(e.target.value)) {
+                      setFees(undefined);
+                      setCardApr('');
+                    }
                     validateCard(cardName, e.target.value, cardBalance, cardNumber, cardSubmitted);
                   }}
                   className="input"
@@ -813,7 +834,13 @@ export default function CashCardManagement({
                 <label className="eyebrow normal-case">Card type</label>
                 <select
                   value={cardType}
-                  onChange={(e) => setCardType(e.target.value as 'Debit' | 'Credit')}
+                  onChange={(e) => {
+                    setCardType(e.target.value as 'Debit' | 'Credit');
+                    if (e.target.value === 'Debit') {
+                      setFees(undefined);
+                      setCardApr('');
+                    }
+                  }}
                   className="input"
                 >
                   <option value="Debit">Debit</option>
@@ -826,6 +853,9 @@ export default function CashCardManagement({
                 </label>
                 <input
                   ref={cardBalanceInputRef}
+                  aria-label="Starting balance or debt"
+                  step="0.01"
+                  min="0"
                   type="number"
                   placeholder="0.00"
                   value={cardBalance}
@@ -848,6 +878,10 @@ export default function CashCardManagement({
                     <input
                       type="number"
                       placeholder="50000"
+                      required
+                      min="0.01"
+                      step="0.01"
+                      aria-label="Credit limit"
                       value={cardLimit}
                       onChange={(e) => setCardLimit(e.target.value)}
                       className="input mono"
@@ -871,6 +905,8 @@ export default function CashCardManagement({
                       type="number"
                       min="0"
                       placeholder="2500"
+                      step="0.01"
+                      aria-label="Minimum payment"
                       value={cardMinPayment}
                       onChange={(e) => setCardMinPayment(e.target.value)}
                       className="input mono"
@@ -888,7 +924,7 @@ export default function CashCardManagement({
                     />
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <label className="eyebrow normal-case">Payment cut-off date</label>
+                    <label className="eyebrow normal-case">Statement closing date</label>
                     <input
                       type="date"
                       className="input"
@@ -898,6 +934,15 @@ export default function CashCardManagement({
                   </div>
                 </div>
               </div>
+            )}
+            {cardType === 'Credit' && fees && (
+              <StatementEstimate
+                fees={fees}
+                change={setFees}
+                balance={Number(cardBalance)}
+                apr={Number(cardApr)}
+                minimum={Number(cardMinPayment)}
+              />
             )}
             {cardType === 'Debit' && (
               <div className="flex flex-col gap-1.5">
@@ -912,17 +957,20 @@ export default function CashCardManagement({
               </div>
             )}
             <div className="flex flex-col gap-1.5">
-              <label className="eyebrow normal-case">Card number (optional)</label>
+              <label className="eyebrow normal-case">Last 4 digits (optional)</label>
               <input
                 ref={cardNumberInputRef}
                 type="text"
-                placeholder="4201 9283"
+                placeholder="1234"
+                aria-label="Last 4 digits"
                 value={cardNumber}
                 onChange={(e) => {
-                  setCardNumber(e.target.value);
+                  setCardNumber(e.target.value.replace(/\D/g, '').slice(-4));
                   validateCard(cardName, bankName, cardBalance, e.target.value, cardSubmitted);
                 }}
-                maxLength={19}
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={4}
                 className="input mono"
               />
               {cardErrors.number && <span className="text-[11px] text-[var(--danger)] mono">{cardErrors.number}</span>}
@@ -1233,15 +1281,17 @@ export default function CashCardManagement({
                         )}
                       </div>
                       <div className="flex flex-col gap-1.5">
-                        <label className="eyebrow normal-case">Card number</label>
+                        <label className="eyebrow normal-case">Last 4 digits (optional)</label>
                         <input
                           type="text"
                           value={editCardNumber}
                           onChange={(e) => {
-                            setEditCardNumber(e.target.value);
+                            setEditCardNumber(e.target.value.replace(/\D/g, '').slice(-4));
                             validateEditCard(editCardName, e.target.value);
                           }}
-                          maxLength={19}
+                          inputMode="numeric"
+                          autoComplete="off"
+                          maxLength={4}
                           className="input mono"
                         />
                         {editCardErrors.number && (
@@ -1258,6 +1308,15 @@ export default function CashCardManagement({
                             className="input mono"
                           />
                         </div>
+                      )}
+                      {isCredit && editingCard.statementFees && (
+                        <StatementEstimate
+                          fees={editingCard.statementFees}
+                          change={(v) => setEditingCard({ ...editingCard, statementFees: v })}
+                          balance={Math.max(0, -editingCard.currentBalance)}
+                          apr={Number(editCardApr)}
+                          minimum={Number(editCardMinPayment)}
+                        />
                       )}
                       {isCredit && (
                         <>
@@ -1278,6 +1337,7 @@ export default function CashCardManagement({
                               <input
                                 type="number"
                                 min="0"
+                                step="0.01"
                                 value={editCardMinPayment}
                                 onChange={(e) => setEditCardMinPayment(e.target.value)}
                                 className="input mono !text-xs"

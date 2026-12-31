@@ -1,3 +1,4 @@
+import { StatementFeesSchema } from './validators';
 import type { SupabaseClient, SupabaseClientOptions } from '@supabase/supabase-js';
 import { createClient } from '@supabase/supabase-js';
 import type { AppState, Budget, LoanGiven, SavingsGoal, Subscription } from './types';
@@ -1104,7 +1105,20 @@ export async function syncStateFromSupabase(
           email: email,
           avatarUrl: profileAvatarUrl || fetchedAvatarUrl || undefined,
         },
-        cards: getListField(cards, jsonState?.cards),
+        cards: getListField<AppState['cards'][number]>(cards, jsonState?.cards).map((card) => {
+          // These settings are stored in the user snapshot, outside the bank_cards columns.
+          const snapshot = Array.isArray(jsonState?.cards)
+            ? jsonState.cards.find((row) => row?.id === card.id)
+            : undefined;
+          const fees = StatementFeesSchema.safeParse(snapshot?.statementFees);
+          return {
+            ...card,
+            ...(fees.success ? { statementFees: fees.data } : {}),
+            ...(typeof snapshot?.statementCloseDate === 'string'
+              ? { statementCloseDate: snapshot.statementCloseDate }
+              : {}),
+          };
+        }),
         cashAccounts: getListField(cash, jsonState?.cashAccounts),
         transactions: getListField(transactions, jsonState?.transactions),
         debts: getListField(debts, jsonState?.debts),
