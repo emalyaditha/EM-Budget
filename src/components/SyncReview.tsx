@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AppState } from '../types';
+import type { AppState, LoanGiven } from '../types';
 import { getSupabaseClient, syncStateFromSupabase } from '../supabase';
-import { readSnapshot, comparable, ledgerDifferences, canResumeFromCloud } from '../lib/ledgerVersion';
-import { exportStateAsJSON, savePreRestoreBackup } from '../utils';
+import { ledgerContent, readSnapshot, comparable, ledgerDifferences, canResumeFromCloud } from '../lib/ledgerVersion';
+import { getTombstonedIds, exportStateAsJSON, savePreRestoreBackup } from '../utils';
 import { formatMoney } from '../lib/money';
 
 interface Review {
@@ -15,6 +15,74 @@ interface Review {
 function differences(source: Partial<AppState>, other: Partial<AppState>) {
   const rows = new Map(other.transactions?.map((t) => [t.id, t]));
   return source.transactions?.filter((t) => comparable(t) !== comparable(rows.get(t.id))) ?? [];
+}
+
+// Opening entries have no funding transaction. Only adopt a cloud superset
+// when each local entry survives and every new ID is unambiguous.
+export function reconcileOpeningLoans(local: AppState, cloud: Partial<AppState>, email: string) {
+  const remote = cloud.loansGiven;
+  if (
+    !Array.isArray(remote) ||
+    !local.loansGiven.length ||
+    remote.length < local.loansGiven.length ||
+    getTombstonedIds(email).size
+  )
+    return;
+  const candidate = { ...local, loansGiven: remote };
+  if (!canResumeFromCloud(candidate, cloud, email)) return;
+  const left = ledgerContent(local).loansGiven as LoanGiven[];
+  const right = ledgerContent(cloud).loansGiven as LoanGiven[];
+  for (const rows of [left, right]) {
+    if (
+      rows.some((row) => !row?.id || typeof row.id !== 'string') ||
+      new Set(rows.map((row) => row.id)).size !== rows.length
+    )
+      return;
+  }
+  const opening = (row: LoanGiven) =>
+    row.sourceAccountType === 'opening' &&
+    row.status === 'Active' &&
+    typeof row.borrowerName === 'string' &&
+    row.borrowerName.trim() &&
+    row.dateGiven &&
+    Number.isFinite(row.totalAmount) &&
+    row.totalAmount > 0 &&
+    row.remainingAmount === row.totalAmount &&
+    Array.isArray(row.settlements) &&
+    row.settlements.length === 0 &&
+    !local.transactions.some((tx) => tx.referenceId === row.id);
+  const signature = (row: LoanGiven) =>
+    comparable({ ...row, id: undefined, createdAt: undefined, created_at: undefined });
+  const used = new Set<string>();
+  for (const row of left) {
+    const same = right.find((other) => other.id === row.id);
+    if (same) {
+      if (comparable(row) !== comparable(same)) return;
+      used.add(row.id);
+      continue;
+    }
+    if (!opening(row)) return;
+    const matches = right.filter((other) => signature(other) === signature(row));
+    if (
+      matches.length !== 1 ||
+      !opening(matches[0]) ||
+      used.has(matches[0].id) ||
+      left.some((other) => other.id === matches[0].id)
+    )
+      return;
+    used.add(matches[0].id);
+  }
+  for (const extra of right.filter((row) => !used.has(row.id))) {
+    if (
+      !opening(extra) ||
+      right.some(
+        (other) =>
+          other.id !== extra.id && other.borrowerName?.trim().toLowerCase() === extra.borrowerName.trim().toLowerCase(),
+      )
+    )
+      return;
+  }
+  return candidate;
 }
 
 export default function SyncReview({
@@ -41,6 +109,12 @@ export default function SyncReview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [local, email]);
   const active = review?.local === local ? review : undefined;
+  const loanConflict = active?.changes.some((change) => change.section === 'loansGiven');
+  const loansOnly =
+    loanConflict &&
+    active &&
+    Array.isArray(active.cloud.loansGiven) &&
+    canResumeFromCloud({ ...local, loansGiven: active.cloud.loansGiven }, active.cloud, email.trim().toLowerCase());
   async function compare() {
     const ticket = ++request.current;
     setBusy(true);
@@ -64,10 +138,13 @@ export default function SyncReview({
       ) {
         throw Error('Check the account email on both devices before continuing.');
       }
-      if (canResumeFromCloud(local, state, email.trim().toLowerCase())) {
+      const owner = email.trim().toLowerCase();
+      const matchingCopy = canResumeFromCloud(local, state, owner) ? local : reconcileOpeningLoans(local, state, owner);
+      if (matchingCopy) {
+        if (matchingCopy !== local) savePreRestoreBackup(local);
         const result = await syncStateFromSupabase(email, {
           manual: true,
-          matchingCopy: local,
+          matchingCopy,
           reviewedVersion: version,
           isCurrent: () => current.current === local && request.current === ticket,
         });
@@ -122,6 +199,45 @@ export default function SyncReview({
       {error && <p role="alert">{error}</p>}
       {active && (
         <>
+          {loanConflict && (
+            <section className="space-y-3 rounded-xl bg-[var(--surface)] p-3">
+              <strong>Review loans given</strong>
+              {loansOnly && (
+                <p>Other financial records match. Check the amounts and repayments before choosing the cloud copy.</p>
+              )}
+              {[local, active.cloud].map((side, index) => (
+                <div key={index}>
+                  <strong>{index ? 'Cloud loans' : 'Loans on this device'}</strong>
+                  {!side.loansGiven?.length && <p>No loans</p>}
+                  {side.loansGiven?.map((loan) => (
+                    <div key={loan.id} className="py-1 break-words">
+                      <p>
+                        {loan.borrowerName} · {loan.dateGiven}
+                      </p>
+                      <p>
+                        {formatMoney(local.currency, loan.remainingAmount)} left of{' '}
+                        {formatMoney(local.currency, loan.totalAmount)} · {loan.settlements?.length ?? 0} repayments
+                      </p>
+                      {loan.notes && <p>{loan.notes}</p>}
+                      {loan.settlements?.map((payment) => (
+                        <p key={payment.id}>
+                          {payment.date} · {formatMoney(local.currency, payment.amount)} · {payment.receivedInName}
+                        </p>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              ))}
+              {loansOnly && (
+                <>
+                  <p>This saves a backup and loads the cloud ledger, including its loans, profile and notifications.</p>
+                  <button disabled={busy} className="btn-ghost" onClick={useCloud}>
+                    Back up and use cloud loans
+                  </button>
+                </>
+              )}
+            </section>
+          )}
           <div className="space-y-2">
             {active.changes.every((row) => row.section === 'userProfile' || row.section === 'notifications') && (
               <p className="font-semibold">Financial records match. Only profile or notification details differ.</p>
@@ -173,13 +289,17 @@ export default function SyncReview({
               );
             })}
           </div>
-          <p>
-            Compare wallet balances and transactions above. Loading the cloud copy replaces all local records, including
-            loans and settings.
-          </p>
-          <button disabled={busy} className="btn-ghost" onClick={useCloud}>
-            Back up this device and load cloud
-          </button>
+          {!loansOnly && (
+            <>
+              <p>
+                Compare wallet balances and transactions above. Loading the cloud copy replaces all local records,
+                including loans and settings.
+              </p>
+              <button disabled={busy} className="btn-ghost" onClick={useCloud}>
+                Back up this device and load cloud
+              </button>
+            </>
+          )}
         </>
       )}
     </div>
