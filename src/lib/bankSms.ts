@@ -55,7 +55,13 @@ export function suggestCategory(merchant: string): CategoryExpense {
 }
 export function parseBankSms(raw: string) {
   if (raw.length > 2000) return null;
-  const text = raw.replace(/\s+/g, ' ').trim();
+  // Only discard a terminal safety reminder. A code or instruction anywhere
+  // else still reaches the rejection checks below.
+  const text = raw
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b(?:get protected\s*[-–—:]?\s*)?do not share (?:your )?otp[.!]?$/i, '')
+    .trim();
   if (
     /\b(?:otp|one[- ]time|verification code|passcode|security code|pin|declined|unsuccessful|failed|rejected|reversed|refund(?:ed)?|cancelled|canceled|pending|reversal)\b/i.test(
       text,
@@ -135,6 +141,16 @@ export function parseBankSms(raw: string) {
     kind,
     merchant,
     amount,
+    // Some ATM alerts report a combined debit. Suggest a split only for
+    // this LKR pattern and let the user verify it before posting.
+    atmFee:
+      kind === 'withdrawal' &&
+      currency === 'LKR' &&
+      /\bdebited\b/i.test(body) &&
+      Number(amount) >= 105 &&
+      Number(amount) % 100 === 5
+        ? '5.00'
+        : '0.00',
     currency,
     last4,
     date: readDate(text),

@@ -4,7 +4,7 @@ import type { BankCard, CashAccount, Transaction, CategoryExpense, CategoryIncom
 import { matchCard, parseBankSms } from '../lib/bankSms';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, todayLocal } from '../utils';
 import { useNotifications } from '../context/NotificationContext';
-import { toMinorUnits } from '../lib/money';
+import { toMinorUnits, subtractMoney, addMoney } from '../lib/money';
 
 const options = {
   in: [
@@ -40,6 +40,7 @@ export interface SmsProps {
     amount: number,
     note: string,
     date: string,
+    charge?: number,
   ) => boolean;
   onFinance: (
     purpose: string,
@@ -116,6 +117,9 @@ export default function BankSmsImport({
   ];
   const wallet = other.find((c) => c.key === draft?.wallet);
   const amount = Number(draft?.amount);
+  const fee = withdrawal ? Number(draft?.atmFee) : 0;
+  const cashReceived = subtractMoney(amount, fee);
+  const invalidSplit = withdrawal && (!draft?.atmFee || !Number.isFinite(fee) || fee < 0 || cashReceived <= 0);
   const unit =
     ({ 'Rs.': 'LKR', $: 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY' } as Record<string, string>)[currency] || currency;
   const mismatch = draft?.currency && draft.currency !== unit;
@@ -127,7 +131,8 @@ export default function BankSmsImport({
         t.accountId === card.id &&
         t.date === draft.date &&
         (['income', 'deposit', 'financing'].includes(t.type) || (t.type === 'transfer' && t.amount > 0)) === incoming &&
-        Math.abs(t.amount) === amount,
+        (withdrawal && t.type === 'transfer' ? addMoney(Math.abs(t.amount), t.charge ?? 0) : Math.abs(t.amount)) ===
+          amount,
     );
   const available = card ? card.currentBalance + (card.cardType === 'Credit' ? (card.limit ?? 0) : 0) : 0;
   const excess = repayment && selected && toMinorUnits(amount) > toMinorUnits(selected.left);
@@ -209,6 +214,7 @@ export default function BankSmsImport({
                 !draft.amount ||
                 !Number.isFinite(amount) ||
                 amount <= 0 ||
+                invalidSplit ||
                 short ||
                 mismatch ||
                 (duplicate && !confirmed)
@@ -224,7 +230,7 @@ export default function BankSmsImport({
                   .join(' - ');
                 saved = incoming
                   ? onMove(wallet.id, wallet.type, card.id, 'card', amount, note, draft.date)
-                  : onMove(card.id, 'card', wallet.id, wallet.type, amount, note, draft.date);
+                  : onMove(card.id, 'card', wallet.id, wallet.type, cashReceived, note, draft.date, fee);
               } else if (draft.kind === 'expense')
                 saved = onAddExpense(merchant, bank, amount, draft.date, draft.category, card.id, 'card');
               else if (draft.kind === 'income')
@@ -374,7 +380,7 @@ export default function BankSmsImport({
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               <label>
-                Amount ({draft.currency || unit})
+                {withdrawal ? 'Total debited' : 'Amount'} ({draft.currency || unit})
                 <input
                   required
                   type="number"
@@ -397,6 +403,36 @@ export default function BankSmsImport({
                 />
               </label>
             </div>
+            {withdrawal && (
+              <div className="card-flat !p-3 space-y-2">
+                <label className="block">
+                  Bank fee included in debit ({draft.currency || unit})
+                  <input
+                    required
+                    type="number"
+                    className="input"
+                    min="0"
+                    step="0.01"
+                    value={draft.atmFee}
+                    onChange={(e) => change({ atmFee: e.target.value })}
+                  />
+                </label>
+                {invalidSplit ? (
+                  <p role="alert">Enter a fee from zero up to less than the total debit.</p>
+                ) : (
+                  <p className="flex flex-wrap justify-between gap-2">
+                    <span>Cash received</span>
+                    <strong className="mono">
+                      {draft.currency || unit}{' '}
+                      {cashReceived.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </strong>
+                  </p>
+                )}
+                <p className="text-xs text-[var(--ink-2)]">
+                  Check the suggested fee against your ATM receipt. Only the fee counts as spending.
+                </p>
+              </div>
+            )}
             {draft.assumedDate && (
               <p className="text-[var(--ink-2)]">Date not detected. Check today’s date before saving.</p>
             )}
@@ -488,6 +524,7 @@ export default function BankSmsImport({
                 !card ||
                 !draft.kind ||
                 !!short ||
+                invalidSplit ||
                 !!mismatch ||
                 (!!duplicate && !confirmed) ||
                 ((withdrawal || transfer) && !wallet) ||
