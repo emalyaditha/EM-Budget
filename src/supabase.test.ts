@@ -1,4 +1,4 @@
-import { beginEdit } from './lib/ledgerVersion';
+import { beginEdit, ledgerDifferences, sameLedger } from './lib/ledgerVersion';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Mock } from 'vitest';
 
@@ -594,6 +594,17 @@ describe('supabase.ts — sync functions', () => {
       expect((await syncStateFromSupabase(email, { localAtLogin })).success).toBe(true);
       expect(isStateDirty(email)).toBe(false);
       expect(client.rpc).not.toHaveBeenCalled();
+    });
+    it('compares all records and distinguishes metadata from a changed loan', () => {
+      const email = 'test@example.com';
+      const ledger = makeTestState();
+      const remote = { ...ledger, updated_at: 'later' };
+      expect(sameLedger(ledger, remote, email)).toBe(true);
+      expect(sameLedger(ledger, remote, 'wrong@example.com')).toBe(false);
+      const other = { ...remote, userProfile: { ...ledger.userProfile, avatarUrl: 'private-url' } };
+      expect(ledgerDifferences(ledger, other).map((r) => r.path)).toEqual(['Profile › Profile photo']);
+      expect(JSON.stringify(ledgerDifferences(ledger, other))).not.toContain('private-url');
+      expect(sameLedger(ledger, other, email)).toBe(false);
     });
     it('blocks stale writes and retains local edits across a conflicting pull', async () => {
       const email = 'test@example.com';
