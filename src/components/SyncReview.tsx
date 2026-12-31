@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
+import { mergeIndependent } from '../lib/mergeIndependent';
 import type { AppState, LoanGiven } from '../types';
-import { getSupabaseClient, syncStateFromSupabase } from '../supabase';
-import { ledgerContent, readSnapshot, comparable, ledgerDifferences, canResumeFromCloud } from '../lib/ledgerVersion';
+import { getSupabaseConfig, getSupabaseClient, syncStateFromSupabase } from '../supabase';
+import {
+  confirmedLedger,
+  conflictMessage,
+  ledgerContent,
+  readSnapshot,
+  comparable,
+  ledgerDifferences,
+  canResumeFromCloud,
+} from '../lib/ledgerVersion';
 import { getTombstonedIds, exportStateAsJSON, savePreRestoreBackup } from '../utils';
 import { formatMoney } from '../lib/money';
 
@@ -153,6 +162,26 @@ export default function SyncReview({
           return;
         }
         throw Error(result.error || 'Refresh the comparison.');
+      }
+      const base = confirmedLedger(owner);
+      if (
+        base &&
+        getSupabaseConfig().autoSync &&
+        Array.isArray(state.loansGiven) &&
+        Array.isArray(state.notifications) &&
+        mergeIndependent(base, local, state as AppState, owner)
+      ) {
+        const result = await syncStateFromSupabase(email, {
+          manual: true,
+          reconcileLocal: local,
+          reviewedVersion: version,
+          isCurrent: () => current.current === local && request.current === ticket,
+        });
+        if (result.success && result.state) {
+          onLoad(result.state);
+          return;
+        }
+        if (result.error !== conflictMessage) throw Error(result.error || 'Refresh the comparison.');
       }
       setReview({ local, cloud: state, version, changes: ledgerDifferences(local, state) });
     } catch (err) {

@@ -7,6 +7,8 @@ import { authSession } from './services/authSession';
 import { safeJson, fetchWithTimeout, withTimeout, retryWithBackoff } from './lib/api';
 import { logger } from './lib/logger';
 import {
+  beginEdit,
+  confirmedLedger,
   canAcceptPull,
   canResumeFromCloud,
   conflictMessage,
@@ -17,7 +19,15 @@ import {
   resetVersions,
   sameLedger,
 } from './lib/ledgerVersion';
-import { clearStateDirty, clearTombstones, markStateDirty, generateUniqueId, isStateDirty } from './utils';
+import { mergeIndependent } from './lib/mergeIndependent';
+import {
+  saveStateToStorage,
+  clearStateDirty,
+  clearTombstones,
+  markStateDirty,
+  generateUniqueId,
+  isStateDirty,
+} from './utils';
 
 const URL_STORAGE_KEY = 'cashflow_supabase_url_v1';
 const KEY_STORAGE_KEY = 'cashflow_supabase_key_v1';
@@ -569,7 +579,7 @@ export async function syncStateToSupabase(
         const remote = await readSnapshot(client, email);
         if (remote.version !== (expectedVersion(cacheKey) ?? 'empty')) {
           if (!sameLedger(state, remote.state, cacheKey)) return { success: false, error: conflictMessage };
-          rememberVersion(cacheKey, remote.version);
+          rememberVersion(cacheKey, remote.version, state);
         }
         return confirm();
       }
@@ -843,7 +853,7 @@ export async function syncStateToSupabase(
 
       // The RPC commits the snapshot and relational records together. A second
       // upsert here could overwrite the next device's newer transaction.
-      rememberVersion(cacheKey, committedVersion);
+      rememberVersion(cacheKey, committedVersion, state);
       return confirm();
     } catch (err) {
       logger.error('Supabase State Push Error:', err);
@@ -921,6 +931,33 @@ function mapDatabaseResultToState(item: Record<string, unknown>): Record<string,
   return result;
 }
 
+// Poll just the revision, never the full payment history on an idle device.
+export async function cloudRevisionChanged(email: string) {
+  const client = getSupabaseClient();
+  const key = email.trim().toLowerCase();
+  const expected = expectedVersion(key);
+  if (!client) return false;
+  if (!expected || expected.startsWith('legacy:')) return true;
+  try {
+    const { data, error } = await withTimeout(
+      Promise.resolve(
+        client
+          .from('ledger_states')
+          .select('revision:state->>syncRevision')
+          .eq('user_email', key)
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ),
+      8000,
+      'Check ledger revision',
+    );
+    return !error && !!data && data.revision !== expected;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Pulls the latest state from the supabase ledger_states table AND all relational tables.
  */
@@ -933,6 +970,7 @@ export async function syncStateFromSupabase(
     reviewedVersion?: string;
     localAtLogin?: AppState;
     matchingCopy?: AppState;
+    reconcileLocal?: AppState;
   } = {},
 ): Promise<{ success: boolean; state?: AppState; error?: string }> {
   const client = getSupabaseClient();
@@ -941,6 +979,7 @@ export async function syncStateFromSupabase(
   }
 
   const cacheKey = email.trim().toLowerCase();
+  let matchingCopy = options.matchingCopy;
   const ticket = Symbol();
   pulls.set(cacheKey, ticket);
   const started = editId(cacheKey);
@@ -960,11 +999,40 @@ export async function syncStateFromSupabase(
           syncChains[cacheKey] !== pending ||
           wiping.has(cacheKey) ||
           (options.manual &&
-            (started !== editId(cacheKey) || (!options.replacePending && !options.matchingCopy && isStateDirty(email))))
+            (started !== editId(cacheKey) ||
+              (!options.replacePending && !options.matchingCopy && !options.reconcileLocal && isStateDirty(email))))
         )
           return { success: false, error: 'The ledger changed during pull. Please try again.' };
         if (options.reviewedVersion !== undefined && options.reviewedVersion !== version)
           return { success: false, error: 'The cloud copy changed again. Review the latest copy first.' };
+        if (options.reconcileLocal) {
+          const base = confirmedLedger(cacheKey);
+          if (
+            !base ||
+            !snapshot ||
+            !isStateDirty(email) ||
+            !getSupabaseConfig().autoSync ||
+            !options.manual ||
+            options.reviewedVersion !== version ||
+            version === expectedVersion(cacheKey)
+          )
+            return { success: false, error: conflictMessage };
+          const merged = mergeIndependent(base, options.reconcileLocal, result, cacheKey);
+          if (!merged) return { success: false, error: conflictMessage };
+          if (!canResumeFromCloud(merged, result, cacheKey)) {
+            // Persist the combined copy before moving the revision forward. It
+            // stays dirty until the ordinary guarded upload is acknowledged.
+            saveStateToStorage(merged, cacheKey);
+            if (localStorage.getItem('cashflow_manager_state_v1') !== JSON.stringify(merged))
+              return { success: false, error: 'Free device storage and retry sync.' };
+            beginEdit(cacheKey);
+            rememberVersion(cacheKey, version, result);
+            markEmailAsLoadedFromCloud(email);
+            lastSyncedStatesCache[cacheKey] = JSON.stringify(result);
+            return { success: true, state: merged };
+          }
+          matchingCopy = merged;
+        }
         // A mobile browser can close after commit and before the response.
         // Keep pending profile edits on the normal upload path when the
         // version is still current. Resolve stale copies only after a full check.
@@ -975,15 +1043,15 @@ export async function syncStateFromSupabase(
           isStateDirty(email) &&
           (sameLedger(options.localAtLogin, snapshot, cacheKey) ||
             (!canAcceptPull(cacheKey, version) && canResumeFromCloud(options.localAtLogin, snapshot, cacheKey)));
-        if (options.matchingCopy && !canResumeFromCloud(options.matchingCopy, snapshot, cacheKey))
+        if (matchingCopy && !canResumeFromCloud(matchingCopy, snapshot, cacheKey))
           return { success: false, error: 'The copies differ. Refresh the comparison.' };
-        if (!options.replacePending && !options.matchingCopy && !alreadySaved && !canAcceptPull(cacheKey, version))
+        if (!options.replacePending && !matchingCopy && !alreadySaved && !canAcceptPull(cacheKey, version))
           return { success: false, error: conflictMessage };
-        if (options.replacePending || options.matchingCopy || alreadySaved) {
+        if (options.replacePending || matchingCopy || alreadySaved) {
           clearStateDirty(email);
           clearTombstones(email);
         }
-        rememberVersion(cacheKey, version);
+        rememberVersion(cacheKey, version, result);
         lastSyncedStatesCache[cacheKey] = JSON.stringify(result);
         markEmailAsLoadedFromCloud(email);
         return { success: true, state: result };

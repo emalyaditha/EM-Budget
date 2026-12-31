@@ -1,7 +1,7 @@
 import { DEFAULT_APP_STATE } from '../initialData';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AppState } from '../types';
-import { generateUniqueId, isStateDirty, markStateDirty } from '../utils';
+import { SYNC_BASE, generateUniqueId, isStateDirty, markStateDirty } from '../utils';
 import { withTimeout } from './api';
 
 export const conflictMessage = 'The cloud ledger changed. Your local edits are saved on this device.';
@@ -20,10 +20,27 @@ export function beginEdit(email: string) {
   edits.set(key, generateUniqueId());
   markStateDirty(key);
 }
-export function rememberVersion(key: string, version: string) {
+export function confirmedLedger(key: string) {
+  try {
+    const data = JSON.parse(localStorage.getItem(SYNC_BASE) || 'null');
+    if (data?.email === key && data.version === expectedVersion(key) && data.version !== 'empty')
+      return data.state as AppState;
+  } catch {
+    /* Missing history requires manual review. */
+  }
+}
+export function rememberVersion(key: string, version: string, state: AppState) {
   bases.set(key, version);
   try {
     localStorage.setItem(storageKey(key), version);
+    localStorage.setItem(
+      SYNC_BASE,
+      JSON.stringify({
+        email: key,
+        version,
+        state: { ...state, pinCode: '', userProfile: { email: key, name: '' } },
+      }),
+    );
   } catch {
     /* session still protected */
   }

@@ -4,6 +4,7 @@ import type { AppState } from '../src/types';
 
 test('SMS repayment survives two laptop pulls and a mobile reload without a stale write', async ({ browser, page }) => {
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await phone.clock.install();
   let cloud = createDefaultAppState();
   cloud.cards = [
     {
@@ -115,6 +116,7 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
     .fill('FriMi card **1234 sent LKR 100 to Sample Shop on 13/03/2026');
   await laptop.getByLabel('Transaction type').selectOption('pay');
   await laptop.getByLabel(/Debt I owe/).selectOption('debt');
+  cloud.debts[0].notes = 'Updated on the phone';
   cloud = Object.assign({}, cloud, { syncRevision: 'different-device' });
   await laptop.getByRole('button', { name: 'Save repayment' }).click();
   await expect(page.locator('#supabase-sync-error-diagnostic-panel').getByText(/The cloud ledger changed/)).toBeVisible(
@@ -146,6 +148,7 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
   await expect.poll(async () => (await stored(page)).transactions.length).toBe(1);
   verify(await stored(page));
   expect(writes).toBe(1);
+  cloud.debts[0].notes = '';
   // A read notification and a stale avatar must not leave a phone paused.
   await phone.addInitScript(() => {
     const key = 'cashflow_manager_state_v1';
@@ -201,6 +204,27 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
     await phone.evaluate(() => JSON.parse(localStorage.getItem('em_budget_restore_backup_v1')!).loansGiven[0].id),
   ).toBe('device-a');
   expect(writes).toBe(1);
+  // Two offline devices add unrelated opening balances from the same revision.
+  await page.addInitScript((row) => {
+    const key = 'cashflow_manager_state_v1';
+    const ledger = JSON.parse(localStorage.getItem(key)!);
+    ledger.loansGiven = [{ ...row, id: 'local-c', borrowerName: 'Sample C' }];
+    localStorage.setItem(key, JSON.stringify(ledger));
+    localStorage.setItem('cashflow_manager_state_dirty_owner_v1', 'sync@example.com');
+  }, opening);
+  cloud = Object.assign({}, cloud, { syncRevision: 'new-openings' });
+  await page.reload();
+  await expect.poll(() => writes, { timeout: 10000 }).toBe(2);
+  expect(cloud.loansGiven.map((row) => row.id).sort()).toEqual(['local-c', 'server-a', 'server-b']);
+  await expect.poll(async () => (await stored(page)).loansGiven.length).toBe(3);
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('cashflow_manager_state_dirty_owner_v1')))
+    .toBeNull();
+  verify(cloud);
+  // A foreground phone catches up without a focus event or a manual pull.
+  await phone.clock.fastForward(46000);
+  await expect.poll(async () => (await stored(phone)).loansGiven.length).toBe(3);
+  expect(writes).toBe(2);
   // Same transactions and balances can still hide a debt edit.
   await phone.setViewportSize({ width: 390, height: 844 });
   await phone.addInitScript(() => {
@@ -216,6 +240,6 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
   await expect(phone.getByText('Debts › Sample Shop › Remaining balance')).toBeVisible();
   await expect(phone.getByText('This device · 1,500')).toBeVisible();
   await expect(phone.getByText('Cloud · 1,749.25')).toBeVisible();
-  expect(writes).toBe(1);
+  expect(writes).toBe(2);
   await phone.close();
 });
