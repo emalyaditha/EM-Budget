@@ -1,3 +1,4 @@
+import { isStateDirty, savePreRestoreBackup } from '../utils';
 import { clearLocalLedger } from '../utils';
 import React, { useState, useEffect } from 'react';
 import { useFocusTrap } from '../hooks/useFocusTrap';
@@ -67,6 +68,7 @@ import {
 } from '../utils';
 
 interface SettingsModalProps {
+  onCloudLoaded: (ledger: AppState) => void;
   onLedgerWiped: (empty: AppState) => void;
   isOpen: boolean;
   onClose: () => void;
@@ -79,6 +81,7 @@ interface SettingsModalProps {
 }
 
 export default function SettingsModal({
+  onCloudLoaded,
   onLedgerWiped,
   isOpen,
   onClose,
@@ -200,7 +203,12 @@ export default function SettingsModal({
     }
     setSyncStatus('loading');
     setSyncMessage('Pushing ledger to cloud...');
-    const res = await syncStateToSupabase(userEmail, state, true);
+    if (!isStateDirty(userEmail)) {
+      setSyncStatus('success');
+      setSyncMessage('No local changes to push. Pull to check for updates.');
+      return;
+    }
+    const res = await syncStateToSupabase(userEmail, state);
     if (res.success) {
       setSyncStatus('success');
       setSyncMessage('Backup published to cloud.');
@@ -210,7 +218,25 @@ export default function SettingsModal({
     }
   };
 
-  const handlePullSync = async () => {
+  const [pendingPull, setPendingPull] = useState(false);
+  const handlePullSync = async (replacePending = false) => {
+    if (isStateDirty(userEmail) && !replacePending) {
+      setSyncStatus('error');
+      setSyncMessage(
+        'Unsynced changes on this device. Push first to keep them in the cloud. If another device has changed the ledger, export your local backup before replacing it.',
+      );
+      setPendingPull(true);
+      return;
+    }
+    if (replacePending) {
+      if (
+        !window.confirm('Replace local changes with the cloud ledger? Unsynced payments will only be in your backup.')
+      )
+        return;
+      exportStateAsJSON(state, userEmail);
+      savePreRestoreBackup(state);
+    }
+    setPendingPull(false);
     saveSupabaseConfig(supabaseUrl.trim(), supabaseKey.trim(), autoSync);
     if (!supabaseUrl.trim() || !supabaseKey.trim()) {
       setSyncStatus('error');
@@ -219,9 +245,13 @@ export default function SettingsModal({
     }
     setSyncStatus('loading');
     setSyncMessage('Pulling ledger from cloud...');
-    const res = await syncStateFromSupabase(userEmail);
+    const res = await syncStateFromSupabase(userEmail, { replacePending, manual: true }).catch((error: Error) => ({
+      success: false,
+      error: error.message,
+      state: undefined,
+    }));
     if (res.success && res.state) {
-      updateState(() => res.state!);
+      onCloudLoaded(res.state);
       setSyncStatus('success');
       setSyncMessage('Cloud state restored.');
     } else {
@@ -635,7 +665,7 @@ class CloudSyncService {
                       Push
                     </button>
                     <button
-                      onClick={handlePullSync}
+                      onClick={() => handlePullSync()}
                       disabled={syncStatus === 'loading'}
                       className="btn-ghost justify-center inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50"
                     >
@@ -655,6 +685,11 @@ class CloudSyncService {
                       {syncStatus === 'success' && <Check size={13} className="shrink-0 mt-0.5" />}
                       {syncStatus === 'error' && <AlertCircle size={13} className="shrink-0 mt-0.5" />}
                       <span>{syncMessage}</span>
+                      {pendingPull && isStateDirty(userEmail) && syncStatus === 'error' && (
+                        <button type="button" className="btn-ghost" onClick={() => handlePullSync(true)}>
+                          Back up and replace local changes
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

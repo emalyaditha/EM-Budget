@@ -2400,6 +2400,7 @@ main .gradient-card h2 {
     background: #ffffff !important;
     color: #000000 !important;
   }
+  #supabase-sync-error-diagnostic-panel,
   #header-brand-rail,
   #tab-header-block,
   footer,

@@ -7,7 +7,7 @@ const banks: [string, RegExp][] = [
   ['Bank of Ceylon', /\b(?:BOC|bank of ceylon)\b/i],
   ["People's Bank", /\b(?:people['’]?s bank|peoplesbank)\b/i],
   ['Seylan Bank', /\bseylan\b/i],
-  ['Nations Trust Bank', /\b(?:NTB|nations trust)\b/i],
+  ['Nations Trust Bank', /\b(?:NTB|nations trust|frimi)\b/i],
   ['NDB Bank', /\b(?:NDB|national development bank)\b/i],
   ['DFCC Bank', /\bDFCC\b/i],
   ['HSBC', /\bHSBC\b/i],

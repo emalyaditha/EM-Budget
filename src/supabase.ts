@@ -6,7 +6,16 @@ import { createDefaultAppState, DEFAULT_APP_STATE } from './initialData';
 import { authSession } from './services/authSession';
 import { safeJson, fetchWithTimeout, withTimeout, retryWithBackoff } from './lib/api';
 import { logger } from './lib/logger';
-import { clearStateDirty, clearTombstones, markStateDirty } from './utils';
+import {
+  canAcceptPull,
+  conflictMessage,
+  editId,
+  expectedVersion,
+  readSnapshot,
+  rememberVersion,
+  resetVersions,
+} from './lib/ledgerVersion';
+import { clearStateDirty, clearTombstones, markStateDirty, generateUniqueId, isStateDirty } from './utils';
 
 const URL_STORAGE_KEY = 'cashflow_supabase_url_v1';
 const KEY_STORAGE_KEY = 'cashflow_supabase_key_v1';
@@ -32,6 +41,7 @@ export function clearSyncedStatesCache() {
 
 // Session safety guard to prevent background pushes with empty state before a successful fetch
 const loadedFromCloudEmails = new Set<string>();
+const pulls = new Map<string, symbol>();
 
 export function markEmailAsLoadedFromCloud(email: string) {
   loadedFromCloudEmails.add(email.trim().toLowerCase());
@@ -43,6 +53,8 @@ export function isEmailLoadedFromCloud(email: string): boolean {
 
 export function resetLoadedFromCloud() {
   loadedFromCloudEmails.clear();
+  resetVersions();
+  pulls.clear();
 }
 
 // Default provided by the user
@@ -488,7 +500,7 @@ export async function truncateAllDataInSupabase(email: string, previous: AppStat
   };
   // Always queue a real transaction behind older writes, even for a cached empty ledger.
   delete lastSyncedStatesCache[key];
-  const pending = syncStateToSupabase(key, empty, true);
+  const pending = syncStateToSupabase(key, empty, true, true);
   wiping.add(key);
   try {
     const result = await pending;
@@ -518,6 +530,7 @@ export async function syncStateToSupabase(
   email: string,
   state: AppState,
   bypassSafetyGuard = false,
+  wipe = false,
 ): Promise<{ success: boolean; error?: string }> {
   if (wiping.has(email.trim().toLowerCase())) return { success: false, error: 'Ledger wipe in progress.' };
   // 0. Safety check: prevent overwriting the database if the state was never loaded in this session
@@ -535,21 +548,26 @@ export async function syncStateToSupabase(
 
   const currentStateString = JSON.stringify(state);
   const cacheKey = email.trim().toLowerCase();
-  if (lastSyncedStatesCache[cacheKey] === currentStateString) {
-    // This exact state already reached the server in this session, so the cloud
-    // is not behind it and the durable marker can be released.
-    clearStateDirty(email);
-    clearTombstones(email);
+  const originalEdit = editId(cacheKey);
+  const revision = generateUniqueId();
+  const confirm = () => {
+    lastSyncedStatesCache[cacheKey] = currentStateString;
+    if (editId(cacheKey) === originalEdit) {
+      clearStateDirty(email);
+      clearTombstones(email);
+    }
     return { success: true };
-  }
-
-  // The client holds data the server has not confirmed. Marked before the
-  // attempt so a push interrupted by a mobile tab kill leaves a durable trail
-  // for the next boot instead of silently reverting to the stale cloud copy.
+  };
   markStateDirty(email);
-
   const doPush = async (): Promise<{ success: boolean; error?: string }> => {
     try {
+      if (!wipe && editId(cacheKey) !== originalEdit)
+        return { success: false, error: 'A newer local edit is waiting to sync.' };
+      if (!wipe && lastSyncedStatesCache[cacheKey] === currentStateString) {
+        if ((await readSnapshot(client, email)).version !== (expectedVersion(cacheKey) ?? 'empty'))
+          return { success: false, error: conflictMessage };
+        return confirm();
+      }
       // 1. Map all arrays for modern transactional database sync
       const cardsCols = getSchemaColumns('bank_cards');
       const spendingEnvelopesCols = getSchemaColumns('spending_envelopes');
@@ -750,7 +768,12 @@ export async function syncStateToSupabase(
         }),
       );
 
-      const sanitizedState = { ...state, pinCode: '' };
+      const sanitizedState = {
+        ...state,
+        pinCode: '',
+        syncRevision: revision,
+        syncParent: expectedVersion(cacheKey) ?? 'empty',
+      };
 
       // 2. SINGLE SYNC PATH: the transactional sync_complete_ledger RPC
       // (SECURITY DEFINER, 14-param, migration 20260905240000) mirrors every
@@ -777,8 +800,12 @@ export async function syncStateToSupabase(
       };
 
       try {
-        await retryWithBackoff(
+        const conflict = await retryWithBackoff(
           async () => {
+            const remote = await readSnapshot(client, email);
+            if (remote.version === revision) return; // response lost after commit
+            if (!wipe && remote.version !== sanitizedState.syncParent) return conflictMessage;
+            if (wipe) sanitizedState.syncParent = remote.version;
             const { data: rpcRes, error: rpcErr } = await client.rpc('sync_complete_ledger', rpcPayload);
             if (rpcErr) {
               throw new Error(rpcErr.message);
@@ -797,33 +824,17 @@ export async function syncStateToSupabase(
             },
           },
         );
+        if (conflict) return { success: false, error: conflict };
       } catch (rpcErr) {
         const rpcErrorMsg = rpcErr instanceof Error ? rpcErr.message : String(rpcErr);
         logger.error('[TRANSACTIONAL SYNC ENGINE] sync_complete_ledger failed after retries:', rpcErrorMsg);
         return { success: false, error: rpcErrorMsg };
       }
 
-      lastSyncedStatesCache[cacheKey] = currentStateString;
-      // Server-confirmed: the cloud now holds this state, so the durable
-      // unsynced marker is released and a later boot may safely accept the
-      // cloud copy over the local mirror.
-      clearStateDirty(email);
-      clearTombstones(email);
-      // Always persist the full state JSON snapshot (including subscriptions) to
-      // ledger_states.state, even though the RPC succeeded. The app falls back to
-      // this JSON when relational-table reads are blocked (e.g. RLS), so it must
-      // be kept current or subscriptions can be lost from the restored view.
-      try {
-        await client
-          .from('ledger_states')
-          .upsert(
-            { user_email: email, state: sanitizedState, updated_at: new Date().toISOString() },
-            { onConflict: 'user_email' },
-          );
-      } catch (jsonErr) {
-        logger.warn('[SYNC] ledger_states snapshot upsert failed after RPC:', jsonErr);
-      }
-      return { success: true };
+      // The RPC commits the snapshot and relational records together. A second
+      // upsert here could overwrite the next device's newer transaction.
+      rememberVersion(cacheKey, revision);
+      return confirm();
     } catch (err) {
       logger.error('Supabase State Push Error:', err);
       return { success: false, error: err instanceof Error ? err.message : 'Database transaction error.' };
@@ -905,17 +916,68 @@ function mapDatabaseResultToState(item: Record<string, unknown>): Record<string,
  */
 export async function syncStateFromSupabase(
   email: string,
+  options: { replacePending?: boolean; manual?: boolean; isCurrent?: () => boolean } = {},
 ): Promise<{ success: boolean; state?: AppState; error?: string }> {
   const client = getSupabaseClient();
   if (!client) {
     return { success: false, error: 'Supabase URL or Anon Key is missing or invalid.' };
   }
 
+  const cacheKey = email.trim().toLowerCase();
+  const ticket = Symbol();
+  pulls.set(cacheKey, ticket);
+  const started = editId(cacheKey);
+  const pending = syncChains[cacheKey];
+  await pending;
   const SYNC_TIMEOUT = 15000;
 
   const doSync = async (): Promise<{ success: boolean; state?: AppState; error?: string }> => {
     try {
-      // 1. Force reconstruction of AppState from relational tables to ensure complete data sync.
+      const { version, state: snapshot } = await readSnapshot(client, email);
+      const accept = (result: AppState) => {
+        if (version === 'empty' && expectedVersion(cacheKey) && expectedVersion(cacheKey) !== 'empty')
+          return { success: false, error: 'Your saved cloud ledger could not be read. Local data retained.' };
+        if (
+          options.isCurrent?.() === false ||
+          pulls.get(cacheKey) !== ticket ||
+          syncChains[cacheKey] !== pending ||
+          wiping.has(cacheKey) ||
+          (options.manual && (started !== editId(cacheKey) || (!options.replacePending && isStateDirty(email))))
+        )
+          return { success: false, error: 'The ledger changed during pull. Please try again.' };
+        if (!options.replacePending && !canAcceptPull(cacheKey, version))
+          return { success: false, error: conflictMessage };
+        if (options.replacePending) {
+          clearStateDirty(email);
+          clearTombstones(email);
+        }
+        rememberVersion(cacheKey, version);
+        lastSyncedStatesCache[cacheKey] = JSON.stringify(result);
+        markEmailAsLoadedFromCloud(email);
+        return { success: true, state: result };
+      };
+      // One committed row keeps linked records, balances and repayments together.
+      if (
+        snapshot &&
+        Array.isArray(snapshot.cards) &&
+        Array.isArray(snapshot.transactions) &&
+        Array.isArray(snapshot.cashAccounts) &&
+        Array.isArray(snapshot.debts)
+      ) {
+        const complete = {
+          ...DEFAULT_APP_STATE,
+          ...snapshot,
+          userProfile: { ...DEFAULT_APP_STATE.userProfile, ...snapshot.userProfile, email },
+        };
+        Reflect.deleteProperty(complete, 'syncRevision');
+        Reflect.deleteProperty(complete, 'syncParent');
+        for (const [field, value] of Object.entries(DEFAULT_APP_STATE)) {
+          if (Array.isArray(value) && !Array.isArray(complete[field as keyof AppState]))
+            throw new Error('Invalid collection in cloud ledger.');
+        }
+        return accept(complete);
+      }
+      // Legacy accounts with no full snapshot still use the relational reader.
       const fetchTable = async (tableName: string) => {
         const cols = getSchemaColumns(tableName);
         if (!cols || cols.length === 0) {
@@ -1009,42 +1071,14 @@ export async function syncStateFromSupabase(
         }
       };
 
-      const fetchLedger = async () => {
-        try {
-          const { data: latestStateData, error: stateErr } = await withTimeout(
-            Promise.resolve(
-              client
-                .from('ledger_states')
-                .select('state')
-                .eq('user_email', email)
-                .order('updated_at', { ascending: false })
-                .limit(1)
-                .maybeSingle(),
-            ),
-            5000,
-            'fetchLedgerState',
-          );
-          if (!stateErr && latestStateData) {
-            hasLedgerStateRecord = true;
-            if (latestStateData.state) {
-              fullJsonStateStr =
-                typeof latestStateData.state === 'string' ? JSON.parse(latestStateData.state) : latestStateData.state;
-              if (fullJsonStateStr) {
-                const profile = fullJsonStateStr.userProfile;
-                if (profile && typeof profile === 'object' && !Array.isArray(profile)) {
-                  const avatar = (profile as Record<string, unknown>).avatarUrl;
-                  if (typeof avatar === 'string') fetchedAvatarUrl = avatar;
-                }
-                fetchedBudgets = Array.isArray(fullJsonStateStr.budgets) ? fullJsonStateStr.budgets : [];
-                fetchedSavingsGoals = Array.isArray(fullJsonStateStr.savingsGoals) ? fullJsonStateStr.savingsGoals : [];
-                fetchedLoansGiven = Array.isArray(fullJsonStateStr.loansGiven) ? fullJsonStateStr.loansGiven : [];
-              }
-            }
-          }
-        } catch (e) {
-          logger.warn('Ledger state fetch skipped:', e);
-        }
-      };
+      if (snapshot) {
+        hasLedgerStateRecord = true;
+        fullJsonStateStr = snapshot;
+        fetchedAvatarUrl = snapshot.userProfile?.avatarUrl;
+        fetchedBudgets = (snapshot.budgets ?? []) as unknown as Record<string, unknown>[];
+        fetchedSavingsGoals = (snapshot.savingsGoals ?? []) as unknown as Record<string, unknown>[];
+        fetchedLoansGiven = (snapshot.loansGiven ?? []) as unknown as Record<string, unknown>[];
+      }
 
       const fetchLoans = async () => {
         try {
@@ -1061,7 +1095,7 @@ export async function syncStateFromSupabase(
         }
       };
 
-      await Promise.all([fetchSubs(), fetchProfile(), fetchLedger(), fetchLoans()]);
+      await Promise.all([fetchSubs(), fetchProfile(), fetchLoans()]);
 
       const jsonState = fullJsonStateStr as Record<string, unknown> | null;
 
@@ -1158,11 +1192,9 @@ export async function syncStateFromSupabase(
         currency: jsonState && typeof jsonState.currency === 'string' ? jsonState.currency : DEFAULT_APP_STATE.currency,
       };
 
-      const cacheKey = email.trim().toLowerCase();
-      lastSyncedStatesCache[cacheKey] = JSON.stringify(reconstructedState);
-      markEmailAsLoadedFromCloud(email);
-
-      return { success: true, state: reconstructedState };
+      if ((await readSnapshot(client, email)).version !== version)
+        return { success: false, error: 'Cloud changed during pull. Please try again.' };
+      return accept(reconstructedState);
     } catch (err) {
       logger.error('Supabase State Pull Error:', err);
       return { success: false, error: err instanceof Error ? err.message : 'Database transaction error.' };
@@ -1173,5 +1205,9 @@ export async function syncStateFromSupabase(
     retryWithBackoff(doSync, { maxRetries: 2, baseDelayMs: 2000, maxDelayMs: 5000 }),
     SYNC_TIMEOUT,
     'syncStateFromSupabase',
-  );
+  )
+    .catch((err: Error) => ({ success: false, error: err.message }))
+    .finally(() => {
+      if (pulls.get(cacheKey) === ticket) pulls.delete(cacheKey);
+    });
 }

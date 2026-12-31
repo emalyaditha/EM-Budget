@@ -30,10 +30,8 @@ import {
   saveStateToStorage,
   loadStateFromStorage,
   savePreRestoreBackup,
-  markStateDirty,
   isStateDirty,
   recordDeletions,
-  getTombstonedIds,
 } from './utils';
 import { addMoney, subtractMoney, compareMoney, formatMoney } from './lib/money';
 import {
@@ -77,7 +75,6 @@ import {
   forceCancelCardInSupabase,
   resetLoadedFromCloud,
   ensureSupabaseConfigFromBackend,
-  refreshSubscriptionsFromBackend,
 } from './supabase';
 import { useNotifications } from './context/NotificationContext';
 import { useTheme } from './context/ThemeContext';
@@ -106,19 +103,7 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { logger } from './lib/logger';
 import { deriveSyncStatus, type SyncPhase } from './lib/syncStatus';
 
-// Merge locally-held subscriptions with ones freshly fetched from the backend
-// (by id), preferring the fetched values then filling in any local-only rows.
-// Returns a fresh array (immutability).
-function mergeSubscriptionsList(local: Subscription[], fetched: Subscription[]): Subscription[] {
-  const byId = new Map<string, Subscription>();
-  for (const s of fetched || []) {
-    if (s && s.id && !byId.has(s.id)) byId.set(s.id, s);
-  }
-  for (const s of local || []) {
-    if (s && s.id && !byId.has(s.id)) byId.set(s.id, s);
-  }
-  return Array.from(byId.values());
-}
+import { beginEdit } from './lib/ledgerVersion';
 
 const LEDGER_COLLECTION_FIELDS = [
   'cashAccounts',
@@ -175,57 +160,14 @@ function sanitizeImportedList(value: unknown): { records: Record<string, unknown
 // cold load (visible as duplicate API calls and doubled boot latency).
 let bootChainStarted = false;
 
-// Set while background hydration is in flight; updateState flips it so the
-// hydration result is merged instead of replacing the user's in-flight edits.
-// Without this flag the cloud snapshot replaces local state wholesale, which
-// keeps deletion propagation intact for the common (no-edit) case.
-const hydrationInFlight: { current: boolean; edited: boolean } = { current: false, edited: false };
-
-// Union-merge cloud data into the current local state. Used when the app
-// unlocked from the local mirror (fast paint) and the background hydration
-// lands afterwards: edits made during the hydration window are preserved by
-// unioning collections by id instead of letting the cloud snapshot replace
-// them wholesale. Scalars prefer cloud, except currency where the user's
-// pending local change wins.
-function mergeCloudIntoLocal(cloud: AppState, local: AppState, tombstones: Set<string> = new Set()): AppState {
-  const union = <T extends { id: string }>(cloudArr: T[] | undefined, localArr: T[] | undefined): T[] => {
-    const byId = new Map<string, T>();
-    for (const item of [...(localArr || []), ...(cloudArr || [])]) {
-      // A tombstoned id was deleted locally while the push was interrupted; the
-      // cloud copy is the stale one, so it must not be resurrected by the union.
-      if (item && item.id && !tombstones.has(item.id) && !byId.has(item.id)) byId.set(item.id, item);
-    }
-    return Array.from(byId.values());
-  };
-  return {
-    ...local,
-    ...cloud,
-    cards: union(cloud.cards as { id: string }[], local.cards as { id: string }[]) as AppState['cards'],
-    cashAccounts: union(
-      cloud.cashAccounts as { id: string }[],
-      local.cashAccounts as { id: string }[],
-    ) as AppState['cashAccounts'],
-    transactions: union(cloud.transactions, local.transactions),
-    creditCardPurchases: union(cloud.creditCardPurchases, local.creditCardPurchases),
-    debts: union(cloud.debts, local.debts),
-    incomes: union(cloud.incomes, local.incomes),
-    expenses: union(cloud.expenses, local.expenses),
-    notifications: union(cloud.notifications, local.notifications),
-    subscriptions: union(cloud.subscriptions, local.subscriptions),
-    loansGiven: union(cloud.loansGiven, local.loansGiven),
-    budgets: union(cloud.budgets, local.budgets),
-    savingsGoals: union(cloud.savingsGoals, local.savingsGoals),
-    creditCardInstallments: union(cloud.creditCardInstallments, local.creditCardInstallments),
-    creditCardInstallmentPayments: union(cloud.creditCardInstallmentPayments, local.creditCardInstallmentPayments),
-    currency: local.currency || cloud.currency,
-    userProfile: {
-      ...(local.userProfile || cloud.userProfile),
-      ...(cloud.userProfile || {}),
-      email: local.userProfile?.email || cloud.userProfile?.email,
-    },
-  };
+// A pending ledger must stay intact. Merging by id can apply a payment
+// without its balance change, or resurrect deleted payments.
+const hydrationInFlight = { current: false };
+function hasWallet(state: AppState, type: 'cash' | 'card', id: string) {
+  return type === 'card'
+    ? state.cards.some((c) => c.id === id && !c.isCanceled)
+    : state.cashAccounts.some((c) => c.id === id);
 }
-
 export default function App() {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- showConfirm kept for the pending app-lock confirm flow
   const { showConfirm, showToast } = useNotifications();
@@ -385,19 +327,7 @@ export default function App() {
     if (!loadedState) return loadedState;
     const nextState = { ...loadedState };
 
-    // 1. Normalizing card balances (existing migration logic)
-    if (nextState.cards) {
-      nextState.cards = nextState.cards.map((card) => {
-        if (card.cardType === 'Credit' && card.currentBalance > 0) {
-          return {
-            ...card,
-            currentBalance: -card.currentBalance,
-          };
-        }
-        return card;
-      });
-    }
-
+    // A positive credit balance can be a real overpayment. Keep its sign.
     // 2. Normalizing "Other font-sans" category typo to "Other"
     if (nextState.transactions) {
       nextState.transactions = nextState.transactions.map((t) => {
@@ -515,6 +445,8 @@ export default function App() {
     localStorage.removeItem('auth_session_token');
     localStorage.removeItem('auth_device_token');
     authSession.clear();
+    ledgerGeneration.current++;
+    hydrationInFlight.current = false;
     resetLoadedFromCloud();
     setState(DEFAULT_APP_STATE);
     setIsAppLocked(false);
@@ -593,52 +525,23 @@ export default function App() {
 
           // BACKGROUND HYDRATION: cloud pull + config + app-lock now run
           // without blocking the UI. If the user edits while this is in
-          // flight, mergeCloudIntoLocal preserves those edits by id.
+          // flight, keep the local edit intact.
           const generation = ++ledgerGeneration.current;
           hydrationInFlight.current = true;
-          hydrationInFlight.edited = false;
+
           void (async () => {
             try {
               await ensureSupabaseConfigFromBackend();
 
-              const syncPromise = syncStateFromSupabase(email);
-              const subsPromise = refreshSubscriptionsFromBackend(email, activeToken);
-
-              const [result, backendSubs] = await Promise.all([syncPromise, subsPromise]);
+              const result = await syncStateFromSupabase(email);
               if (generation !== ledgerGeneration.current) return;
-
+              hydrationInFlight.current = false;
               if (result.success && result.state) {
-                const cloudState = migrateStateCards(result.state);
-                const userEditedDuringHydration = hydrationInFlight.edited;
-                hydrationInFlight.current = false;
-                const tombstones = getTombstonedIds(email);
-                setState((prev) => {
-                  const hasLocalEdits =
-                    prev.transactions.length > 0 ||
-                    prev.cards.length > 0 ||
-                    prev.cashAccounts.length > 0 ||
-                    prev.debts.length > 0 ||
-                    prev.loansGiven.length > 0;
-                  // The dirty marker is the durable signal that local holds an
-                  // edit the cloud never received (interrupted push). Replacing
-                  // on `userEditedDuringHydration` alone only catches edits made
-                  // inside this window — edits from the previous session would be
-                  // silently destroyed by the older cloud copy.
-                  const localAheadOfCloud = userEditedDuringHydration || isStateDirty(email);
-                  return hasLocalEdits && localAheadOfCloud
-                    ? mergeCloudIntoLocal(cloudState, prev, tombstones)
-                    : cloudState;
-                });
-              } else if (localState.transactions.length === 0) {
-                // No local data either — surface the empty state; next
-                // successful sync pushes it up (guard allows after pull).
-                logger.warn('Cloud sync unavailable and no local mirror; starting with empty ledger.');
-              }
-              if (backendSubs && backendSubs.length > 0) {
-                setState((prev) => ({
-                  ...prev,
-                  subscriptions: mergeSubscriptionsList(prev.subscriptions, backendSubs),
-                }));
+                const cloud = migrateStateCards(result.state);
+                setState((prev) => (isStateDirty(email) ? { ...prev } : cloud));
+              } else {
+                setRealtimeSyncStatus('error');
+                setRealtimeSyncError(result.error || 'Could not load the cloud ledger.');
               }
             } catch (err) {
               hydrationInFlight.current = false;
@@ -696,12 +599,7 @@ export default function App() {
     // and a confirmed server write the local copy is the only place this change
     // exists. Without a synchronous durable flag here, the next boot would see
     // a clean mirror and let the older cloud copy overwrite it.
-    markStateDirty(userEmail);
-    if (hydrationInFlight.current) {
-      // Edits made while cloud hydration is landing — the hydration result
-      // must merge with this state, not replace it.
-      hydrationInFlight.edited = true;
-    }
+    beginEdit(userEmail);
     setState((oldState) => {
       const nextState = updater(oldState);
       const sanitizedTransactions = nextState.transactions;
@@ -739,17 +637,20 @@ export default function App() {
       return;
     }
 
-    // Only claim "syncing" when the local copy genuinely holds something the
-    // cloud has not confirmed. This effect also re-runs whenever the Settings
-    // modal opens or closes, and flipping unconditionally made the indicator go
-    // orange for a ledger that was already fully synced. A failed push always
-    // leaves the marker set (it is written before the attempt), so this cannot
-    // hide a real backlog.
-    if (isStateDirty(userEmail)) setRealtimeSyncStatus('syncing');
+    if (!isStateDirty(userEmail)) {
+      if (isEmailLoadedFromCloud(userEmail)) setRealtimeSyncStatus('synced');
+      return;
+    }
+    if (hydrationInFlight.current || !isEmailLoadedFromCloud(userEmail)) return;
+    setRealtimeSyncStatus('syncing');
     setRealtimeSyncError(null);
-
+    let cancelled = false;
     const syncTimeout = setTimeout(() => {
       if (!userEmail) return;
+      if (!isStateDirty(userEmail)) {
+        setRealtimeSyncStatus('synced');
+        return;
+      }
       // Wait for the first successful cloud pull before any push; the hydration
       // setState re-fires this effect once isEmailLoadedFromCloud flips true.
       if (!isEmailLoadedFromCloud(userEmail)) {
@@ -758,6 +659,7 @@ export default function App() {
       }
       syncStateToSupabase(userEmail, state)
         .then((res) => {
+          if (cancelled) return;
           if (!res.success) {
             logger.warn('Real-time Supabase Auto-sync warned:', res.error);
             setRealtimeSyncStatus('error');
@@ -768,13 +670,17 @@ export default function App() {
           }
         })
         .catch((err) => {
+          if (cancelled) return;
           logger.error('Real-time Supabase Auto-sync failed:', err);
           setRealtimeSyncStatus('error');
           setRealtimeSyncError(err.message || 'Database error.');
         });
     }, 1500);
 
-    return () => clearTimeout(syncTimeout);
+    return () => {
+      cancelled = true;
+      clearTimeout(syncTimeout);
+    };
   }, [state, isSettingsOpen, isUnlocked, userEmail, isOnline, isSupabaseReachable]);
 
   // Local-first durability: mirror state to localStorage the moment it changes.
@@ -808,6 +714,7 @@ export default function App() {
     if (!isUnlocked || !isOnline || !isSupabaseReachable) return;
 
     const applyRollovers = () => {
+      if (hydrationInFlight.current || !isEmailLoadedFromCloud(userEmail)) return;
       const today = todayLocal();
       const seen = new Set(
         (state.transactions || [])
@@ -887,7 +794,47 @@ export default function App() {
     const interval = window.setInterval(applyRollovers, 60000);
 
     return () => window.clearInterval(interval);
-  }, [state, isUnlocked, isOnline, isSupabaseReachable]);
+  }, [state, isUnlocked, isOnline, isSupabaseReachable, userEmail]);
+
+  // Refresh a clean mirror when returning to a device. Never overwrite an edit
+  // made while the request was outstanding or compete with a manual pull.
+  useEffect(() => {
+    if (!isUnlocked || !userEmail || isSettingsOpen) return;
+    let stopped = false;
+    let reading = false;
+    const refresh = async () => {
+      if (reading || document.hidden || hydrationInFlight.current || !getSupabaseConfig().autoSync) return;
+      if (isStateDirty(userEmail) && isEmailLoadedFromCloud(userEmail)) return;
+      const generation = ledgerGeneration.current;
+      reading = true;
+      try {
+        const result = await syncStateFromSupabase(userEmail, {
+          isCurrent: () => !stopped && generation === ledgerGeneration.current,
+        });
+        if (stopped || generation !== ledgerGeneration.current) return;
+        if (result.success && result.state) {
+          const cloud = migrateStateCards(result.state);
+          setState((prev) => (isStateDirty(userEmail) ? { ...prev } : cloud));
+        } else {
+          setRealtimeSyncStatus('error');
+          setRealtimeSyncError(result.error || 'Refresh failed.');
+        }
+      } finally {
+        reading = false;
+      }
+    };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      stopped = true;
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+    // migrateStateCards only uses the input ledger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isUnlocked, userEmail, isSettingsOpen]);
 
   // Flush on leave. beforeunload is the wrong tool for mobile: iOS Safari and
   // Android Chrome do not fire it when a tab is swiped away or the app is
@@ -903,7 +850,15 @@ export default function App() {
 
     const flush = () => {
       saveStateToStorage(state, userEmail);
-      if (!userEmail || !isOnline || !isSupabaseReachable) return;
+      if (
+        !userEmail ||
+        !isOnline ||
+        !isSupabaseReachable ||
+        !isStateDirty(userEmail) ||
+        !getSupabaseConfig().autoSync ||
+        hydrationInFlight.current
+      )
+        return;
       if (!isEmailLoadedFromCloud(userEmail)) return;
       void syncStateToSupabase(userEmail, state).catch(() => {});
     };
@@ -1609,7 +1564,14 @@ export default function App() {
     updateState((prev) => {
       // Find the loan item to capture borrower info
       const targetLoan = (prev.loansGiven || []).find((l) => l.id === loanId);
-      if (!targetLoan) return prev;
+      if (
+        !targetLoan ||
+        !hasWallet(prev, receivedInType, receivedInId) ||
+        !validateMoneyAmount(amount) ||
+        !validateOptionalCharge(bankCharge) ||
+        compareMoney(amount, targetLoan.remainingAmount) > 0
+      )
+        return prev;
 
       // 1. Credit the received account
       let updatedCash = [...prev.cashAccounts];
@@ -2099,7 +2061,7 @@ export default function App() {
   ) => {
     updateState((prev) => {
       const sub = (prev.subscriptions || []).find((s) => s.id === subId);
-      if (!sub) return prev;
+      if (!sub || !hasWallet(prev, accountType, accountId) || !validateOptionalCharge(bankCharge)) return prev;
 
       // Deduct TARGET card/cash balances
       let updatedCash = [...prev.cashAccounts];
@@ -2307,6 +2269,7 @@ export default function App() {
     const rollSourceCard = state.cards.find((c) => c.id === cardId);
     const rollResult = rollSourceCard ? maybeRollCard(rollSourceCard, state.transactions, amount) : {};
     updateState((prev) => {
+      if (!hasWallet(prev, fromType, fromId) || !hasWallet(prev, 'card', cardId)) return prev;
       const updatedCash = prev.cashAccounts.map((c) =>
         fromType === 'cash' && c.id === fromId ? { ...c, balance: subtractMoney(c.balance, amount) } : c,
       );
@@ -2493,7 +2456,16 @@ export default function App() {
     }
     updateState((prev) => {
       const installment = prev.creditCardInstallments.find((i) => i.id === installmentId);
-      if (!installment) return prev;
+      if (
+        !installment ||
+        !hasWallet(prev, paidFromType, paidFromId) ||
+        !hasWallet(prev, 'card', installment.cardId) ||
+        (paidFromType === 'card' && paidFromId === installment.cardId) ||
+        !prev.creditCardInstallmentPayments.some(
+          (p) => p.id === paymentId && p.installmentId === installmentId && p.status !== 'paid',
+        )
+      )
+        return prev;
 
       const totalDeduction = amount + bankCharge;
 
@@ -2703,10 +2675,14 @@ export default function App() {
     bankCharge: number = 0,
     paymentDate = todayLocal(),
   ) => {
-    const paymentId = `dp-${Date.now()}`;
+    if (!validateMoneyAmount(amount) || !validateOptionalCharge(bankCharge)) return;
+    const paymentId = generateUniqueId('dp');
     const transactionId = `trans-${Date.now()}`;
 
     updateState((prev) => {
+      const debt = prev.debts.find((d) => d.id === debtId);
+      if (!debt || compareMoney(amount, debt.remainingAmount) > 0 || !hasWallet(prev, paidFromType, paidFromId))
+        return prev;
       // 1. Deduct principal accounts
       let updatedCash = [...prev.cashAccounts];
       let updatedCards = [...prev.cards];
@@ -3878,44 +3854,26 @@ export default function App() {
                 setUserEmail(email);
                 // FAST PAINT: unlock right away from the local mirror, then let
                 // the cloud sync land in the background (same pattern as the
-                // mount boot gate). Local edits survive via mergeCloudIntoLocal.
+                // mount boot gate). Keep pending local edits intact.
                 const localState = migrateStateCards(loadStateFromStorage(DEFAULT_APP_STATE, email));
                 setState(localState);
                 setIsUnlocked(true);
                 setActiveTab('dashboard');
                 const generation = ++ledgerGeneration.current;
                 hydrationInFlight.current = true;
-                hydrationInFlight.edited = false;
+
                 void (async () => {
                   try {
                     await ensureSupabaseConfigFromBackend();
                     const result = await syncStateFromSupabase(email);
                     if (generation !== ledgerGeneration.current) return;
+                    hydrationInFlight.current = false;
                     if (result.success && result.state) {
-                      const cloudState = migrateStateCards(result.state);
-                      const userEditedDuringHydration = hydrationInFlight.edited;
-                      hydrationInFlight.current = false;
-                      const tombstones = getTombstonedIds(email);
-                      setState((prev) => {
-                        const hasLocalEdits =
-                          prev.transactions.length > 0 ||
-                          prev.cards.length > 0 ||
-                          prev.cashAccounts.length > 0 ||
-                          prev.debts.length > 0 ||
-                          prev.loansGiven.length > 0;
-                        const localAheadOfCloud = userEditedDuringHydration || isStateDirty(email);
-                        return hasLocalEdits && localAheadOfCloud
-                          ? mergeCloudIntoLocal(cloudState, prev, tombstones)
-                          : cloudState;
-                      });
-                    }
-                    const backendSubs = await refreshSubscriptionsFromBackend(email, token);
-                    if (generation !== ledgerGeneration.current) return;
-                    if (backendSubs && backendSubs.length > 0) {
-                      setState((prev) => ({
-                        ...prev,
-                        subscriptions: mergeSubscriptionsList(prev.subscriptions, backendSubs),
-                      }));
+                      const cloud = migrateStateCards(result.state);
+                      setState((prev) => (isStateDirty(email) ? { ...prev } : cloud));
+                    } else {
+                      setRealtimeSyncStatus('error');
+                      setRealtimeSyncError(result.error || 'Could not load the cloud ledger.');
                     }
                   } catch (err) {
                     hydrationInFlight.current = false;
@@ -3973,35 +3931,14 @@ export default function App() {
                 >
                   <div className="flex gap-2 items-center text-red-500 font-bold text-xs">
                     <CloudOff size={15} className="shrink-0" />
-                    <span>REAL-TIME CLOUD SYNC ERROR DETECTED</span>
+                    <span>Cloud sync paused</span>
                   </div>
-                  <p className="text-[11px] text-[var(--ink-2)] leading-relaxed">
-                    Your local ledger tracks couldn't synchronize instantly to Supabase. This is why some newly created
-                    Cash Wallets or cards/transactions might not appear in your database table.
+                  <p className="text-sm text-[var(--ink-2)] break-words">
+                    {realtimeSyncError || 'Your changes may only be on this device. Check Settings before continuing.'}
                   </p>
-                  <div className="bg-[var(--surface-2)] p-3 rounded-xl border border-[var(--line)] space-y-1 mono text-[10px]">
-                    <span className="text-[var(--ink-2)] font-bold block uppercase">Rejected Code:</span>
-                    <span className="text-red-400 font-semibold block break-words">
-                      {realtimeSyncError || 'Supabase Connection Rejected.'}
-                    </span>
-                  </div>
-                  <div className="pt-1.5 space-y-2">
-                    <span className="eyebrow block">3-Step Diagnostics & Resolution Guide:</span>
-                    <ol className="list-decimal list-inside text-[10px] text-[var(--ink-2)] space-y-1 leading-normal">
-                      <li>
-                        Press <strong>Settings</strong> and confirm that your saved{' '}
-                        <strong>Supabase Secret Anon Key</strong> corresponds to your project credentials securely.
-                      </li>
-                      <li>
-                        Make sure the <code className="text-teal-400 font-mono">ledger_states</code> core table exists
-                        in your database table schemas.
-                      </li>
-                      <li>
-                        Copy and run the 1-click database generation SQL script directly inside your{' '}
-                        <strong>Supabase SQL Editor</strong> (under Settings).
-                      </li>
-                    </ol>
-                  </div>
+                  <button className="btn-ghost" onClick={() => exportStateAsJSON(state, userEmail)}>
+                    Export local backup
+                  </button>
                 </div>
               )}
 
@@ -4296,6 +4233,13 @@ export default function App() {
 
               {/* System Settings overlay modal */}
               <SettingsModal
+                onCloudLoaded={(cloud) => {
+                  ledgerGeneration.current++;
+                  hydrationInFlight.current = false;
+                  setState(migrateStateCards(cloud));
+                  setRealtimeSyncStatus('synced');
+                  setRealtimeSyncError(null);
+                }}
                 onLedgerWiped={(empty) => {
                   ledgerGeneration.current++;
                   hydrationInFlight.current = false;
