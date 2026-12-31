@@ -48,9 +48,9 @@ import { Brand, Navigation, WorkspaceMenu } from './components/Navigation';
 import { QuickActionModal } from './components/dashboard/QuickActionModal';
 import EmailLogin from './components/EmailLogin';
 import NotificationDrawer from './components/NotificationDrawer';
-import ProfileSection from './components/ProfileSection';
-import SettingsModal from './components/SettingsModal';
-import TransactionEditModal from './components/TransactionEditModal';
+const ProfileSection = lazy(() => import('./components/ProfileSection'));
+const SettingsModal = lazy(() => import('./components/SettingsModal'));
+const TransactionEditModal = lazy(() => import('./components/TransactionEditModal'));
 import { CommandPalette } from './components/CommandPalette';
 import { BottomNavigation } from './components/BottomNavigation';
 
@@ -576,21 +576,6 @@ export default function App() {
       mainEl.scrollTop = 0;
     }
   }, [activeTab]);
-
-  // Warm the Dashboard (default landing tab) chunk during idle so the first
-  // view after login paints instantly instead of showing the loading skeleton.
-  useEffect(() => {
-    const warm = () => {
-      import('./components/Dashboard').catch(() => {});
-    };
-    const w = window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void };
-    if (w.requestIdleCallback) {
-      w.requestIdleCallback(warm, { timeout: 3000 });
-      return;
-    }
-    const t = window.setTimeout(warm, 200);
-    return () => window.clearTimeout(t);
-  }, []);
 
   // Synchronize state with Storage whenever it edits
   const updateState = (updater: (prev: AppState) => AppState) => {
@@ -3819,19 +3804,21 @@ export default function App() {
                 onClick={(e) => e.stopPropagation()}
                 className="profile-dialog"
               >
-                <ProfileSection
-                  state={{ ...state, userProfile: { ...state.userProfile, email: userEmail } }}
-                  updateState={updateState}
-                  onOpenSettings={() => {
-                    setIsProfileOpen(false);
-                    setIsSettingsOpen(true);
-                  }}
-                  onLogout={() => {
-                    performLogout();
-                    setIsProfileOpen(false);
-                  }}
-                  onClose={() => setIsProfileOpen(false)}
-                />
+                <React.Suspense fallback={null}>
+                  <ProfileSection
+                    state={{ ...state, userProfile: { ...state.userProfile, email: userEmail } }}
+                    updateState={updateState}
+                    onOpenSettings={() => {
+                      setIsProfileOpen(false);
+                      setIsSettingsOpen(true);
+                    }}
+                    onLogout={() => {
+                      performLogout();
+                      setIsProfileOpen(false);
+                    }}
+                    onClose={() => setIsProfileOpen(false)}
+                  />
+                </React.Suspense>
               </div>
             </div>
           )}
@@ -3899,386 +3886,395 @@ export default function App() {
           {/* 2. MAIN VIEWPORT AREA */}
           <main className="workspace-main" inert={!isUnlocked}>
             {/* =================== WEB CONTENT CANVAS =================== */}
-            <section className="space-y-6 w-full animate-fade-in" id="central-web-canvas">
-              {/* Header block for current active tab */}
-              {activeTab !== 'dashboard' && (
-                <div className="page-title" key={`title-${activeTab}`} id="tab-header-block">
-                  <div className="min-w-0 pr-3 space-y-1">
-                    <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[var(--ink)] capitalize leading-none">
-                      {activeTab === 'accounts'
-                        ? 'Wallets'
-                        : activeTab === 'inflow_outflow'
-                          ? 'Transactions'
-                          : activeTab === 'budgets'
-                            ? 'Budgets'
-                            : activeTab === 'goals'
-                              ? 'Savings goals'
-                              : activeTab === 'debts'
-                                ? 'Debts'
-                                : activeTab === 'loans'
-                                  ? 'Loans given'
-                                  : 'Reports'}
-                    </h1>
+            {isUnlocked && (
+              <section className="space-y-6 w-full animate-fade-in" id="central-web-canvas">
+                {/* Header block for current active tab */}
+                {activeTab !== 'dashboard' && (
+                  <div className="page-title" key={`title-${activeTab}`} id="tab-header-block">
+                    <div className="min-w-0 pr-3 space-y-1">
+                      <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[var(--ink)] capitalize leading-none">
+                        {activeTab === 'accounts'
+                          ? 'Wallets'
+                          : activeTab === 'inflow_outflow'
+                            ? 'Transactions'
+                            : activeTab === 'budgets'
+                              ? 'Budgets'
+                              : activeTab === 'goals'
+                                ? 'Savings goals'
+                                : activeTab === 'debts'
+                                  ? 'Debts'
+                                  : activeTab === 'loans'
+                                    ? 'Loans given'
+                                    : 'Reports'}
+                      </h1>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* Supabase Error Diagnostics Banner */}
-              {realtimeSyncStatus === 'error' && (
-                <div
-                  className="bg-red-950/20 border border-red-900/60 p-5 rounded-[24px] space-y-3 shadow-lg animate-fade-in"
-                  id="supabase-sync-error-diagnostic-panel"
-                >
-                  <div className="flex gap-2 items-center text-red-500 font-bold text-xs">
-                    <CloudOff size={15} className="shrink-0" />
-                    <span>Cloud sync paused</span>
+                {/* Supabase Error Diagnostics Banner */}
+                {realtimeSyncStatus === 'error' && (
+                  <div
+                    className="bg-red-950/20 border border-red-900/60 p-5 rounded-[24px] space-y-3 shadow-lg animate-fade-in"
+                    id="supabase-sync-error-diagnostic-panel"
+                  >
+                    <div className="flex gap-2 items-center text-red-500 font-bold text-xs">
+                      <CloudOff size={15} className="shrink-0" />
+                      <span>Cloud sync paused</span>
+                    </div>
+                    <p className="text-sm text-[var(--ink-2)] break-words">
+                      {realtimeSyncError ||
+                        'Your changes may only be on this device. Check Settings before continuing.'}
+                    </p>
+                    <button className="btn-ghost" onClick={() => exportStateAsJSON(state, userEmail)}>
+                      Export local backup
+                    </button>
                   </div>
-                  <p className="text-sm text-[var(--ink-2)] break-words">
-                    {realtimeSyncError || 'Your changes may only be on this device. Check Settings before continuing.'}
-                  </p>
-                  <button className="btn-ghost" onClick={() => exportStateAsJSON(state, userEmail)}>
-                    Export local backup
-                  </button>
-                </div>
-              )}
+                )}
 
-              {/* Active Canvas Body */}
-              <div key={activeTab} className="page-body" data-view={activeTab}>
-                {/* =================== CASE: TAB: DASHBOARD =================== */}
-                {activeTab === 'dashboard' && (
-                  <LazyTab>
-                    <Dashboard
+                {/* Active Canvas Body */}
+                <div key={activeTab} className="page-body" data-view={activeTab}>
+                  {/* =================== CASE: TAB: DASHBOARD =================== */}
+                  {activeTab === 'dashboard' && (
+                    <LazyTab>
+                      <Dashboard
+                        state={state}
+                        userEmail={userEmail}
+                        aggregateActiveWealth={aggregateActiveWealth}
+                        totalCashAmount={totalCashAmount}
+                        totalDebitCardsAmount={totalDebitCardsAmount}
+                        totalCreditCardsAmount={totalCreditCardsAmount}
+                        totalDebtsAmount={totalDebtsAmount}
+                        totalLoansGiven={totalLoansGiven}
+                        currentMonthLabel={currentMonthLabel}
+                        currentMonthInflow={currentMonthInflow}
+                        currentMonthOutflow={currentMonthOutflow}
+                        setActiveTab={setActiveTab}
+                        onTransfer={showTransfer}
+                        setEditingTransactionId={openLedgerEntry}
+                        onNotificationClick={() => setIsNotifOpen(true)}
+                        onAddIncome={handleAddIncome}
+                        onAddExpense={handleAddExpense}
+                      />
+                    </LazyTab>
+                  )}
+
+                  {/* =================== CASE: TAB: BUDGETS =================== */}
+                  {activeTab === 'budgets' && (
+                    <LazyTab>
+                      <BudgetsSection
+                        budgets={computedBudgets}
+                        currency={state.currency}
+                        onUpdateBudgetLimit={handleUpdateBudgetLimit}
+                        onAddBudget={handleAddBudget}
+                        onRemoveBudget={handleRemoveBudget}
+                        onClearAllBudgets={handleClearAllBudgets}
+                      />
+                    </LazyTab>
+                  )}
+
+                  {/* =================== CASE: TAB: GOALS =================== */}
+                  {activeTab === 'goals' && (
+                    <LazyTab>
+                      <GoalsSection
+                        goals={state.savingsGoals || []}
+                        currency={state.currency}
+                        cashAccounts={state.cashAccounts}
+                        onAddGoal={handleAddGoal}
+                        onModifyGoalFunds={handleModifyGoalFunds}
+                        onRemoveGoal={handleRemoveGoal}
+                        onClearAllGoals={handleClearAllGoals}
+                      />
+                    </LazyTab>
+                  )}
+
+                  {/* =================== CASE: TAB: ACCOUNTS =================== */}
+                  {activeTab === 'accounts' && (
+                    <LazyTab>
+                      <div className="space-y-6">
+                        <CashCardManagement
+                          action={walletAction}
+                          clearAction={setWalletAction}
+                          cashAccounts={state.cashAccounts}
+                          cards={state.cards}
+                          onAddCashAccount={handleAddCashAccount}
+                          onEditCashAccount={handleEditCashAccount}
+                          onAddCard={handleAddCard}
+                          onDeleteCard={handleDeleteCard}
+                          onDeleteCashAccount={handleDeleteCashAccount}
+                          currency={state.currency}
+                          onUpdateCard={handleUpdateCard}
+                          onApplyCardCharge={handleApplyCardCharge}
+                          onDeleteCardCharge={handleDeleteCardCharge}
+                        />
+                        <TransferFunds
+                          cashAccounts={state.cashAccounts}
+                          cards={state.cards}
+                          currency={state.currency}
+                          onTransferFunds={handleTransferFunds}
+                        />
+                      </div>
+                    </LazyTab>
+                  )}
+
+                  {/* =================== CASE: TAB: INFLOWS_OUTFLOWS =================== */}
+                  {activeTab === 'inflow_outflow' && (
+                    <LazyTab>
+                      <div className="entry-workspace">
+                        <div className="col-span-1 lg:col-span-5 xl:col-span-4 w-full">
+                          <InflowsOutflows
+                            transactions={state.transactions}
+                            loans={state.loansGiven}
+                            debts={state.debts}
+                            onMove={handleTransferFunds}
+                            onFinance={(purpose, card, amount, date, person, linked, due) => {
+                              if (purpose === 'lend' && person.length >= 3) {
+                                handleAddLoan({
+                                  borrowerName: person,
+                                  totalAmount: amount,
+                                  dateGiven: date,
+                                  sourceAccountId: card.id,
+                                  sourceAccountType: 'card',
+                                  sourceAccountName: card.cardName,
+                                  notes: '',
+                                });
+                                return true;
+                              }
+                              if (purpose === 'borrow' && person.length >= 3 && due >= date)
+                                return handleAddDebt(
+                                  {
+                                    debtSource: person,
+                                    totalAmount: amount,
+                                    dueDate: due,
+                                    notes: '',
+                                    accountId: card.id,
+                                    accountType: 'card',
+                                    accountName: card.cardName,
+                                  },
+                                  date,
+                                );
+                              if (
+                                purpose === 'repaid' &&
+                                state.loansGiven.some(
+                                  (l) => l.id === linked && compareMoney(l.remainingAmount, amount) >= 0,
+                                )
+                              ) {
+                                handleMakeLoanSettlement(linked, amount, card.id, 'card', card.cardName, 0, date);
+                                return true;
+                              }
+                              if (
+                                purpose === 'pay' &&
+                                state.debts.some((d) => d.id === linked && compareMoney(d.remainingAmount, amount) >= 0)
+                              ) {
+                                handleMakeDebtPayment(linked, amount, card.id, 'card', 0, date);
+                                return true;
+                              }
+                              showToast('error', 'Check the name, dates and outstanding balance.');
+                              return false;
+                            }}
+                            cashAccounts={state.cashAccounts}
+                            cards={state.cards}
+                            onAddIncome={handleAddIncome}
+                            onAddExpense={handleAddExpense}
+                            currency={state.currency}
+                          />
+                        </div>
+                        <div className="col-span-1 lg:col-span-7 xl:col-span-8 w-full">
+                          <SubscriptionManagement
+                            subscriptions={state.subscriptions || []}
+                            cashAccounts={state.cashAccounts}
+                            cards={state.cards}
+                            currency={state.currency}
+                            onAddSubscription={handleAddSubscription}
+                            onDeleteSubscription={handleDeleteSubscription}
+                            onToggleSubscriptionStatus={handleToggleSubscriptionStatus}
+                            onPaySubscription={handlePaySubscription}
+                          />
+                        </div>
+                      </div>
+                    </LazyTab>
+                  )}
+
+                  {/* =================== CASE: TAB: DEBTS =================== */}
+                  {activeTab === 'debts' && (
+                    <LazyTab>
+                      <div className="space-y-6">
+                        <DebtTracker
+                          debts={state.debts}
+                          cashAccounts={state.cashAccounts}
+                          cards={state.cards}
+                          onAddDebt={handleAddDebt}
+                          onIncreaseDebt={handleIncreaseDebt}
+                          onMakeDebtPayment={handleMakeDebtPayment}
+                          onDeleteDebt={handleDeleteDebt}
+                          currency={state.currency}
+                        />
+                        <CreditCardManagement
+                          creditCards={state.cards.filter((c) => c.cardType === 'Credit')}
+                          cashAccounts={state.cashAccounts}
+                          cards={state.cards}
+                          currency={state.currency}
+                          transactions={state.transactions}
+                          creditCardPurchases={state.creditCardPurchases}
+                          creditCardInstallments={state.creditCardInstallments}
+                          creditCardInstallmentPayments={state.creditCardInstallmentPayments}
+                          onPayCard={handlePayCreditCard}
+                          onAddPurchase={handleAddCreditCardPurchase}
+                          onUpdateCard={handleUpdateCard}
+                          onCreateInstallmentPlan={handleCreateInstallmentPlan}
+                          onPayInstallmentPayment={handlePayInstallmentPayment}
+                        />
+                      </div>
+                    </LazyTab>
+                  )}
+
+                  {/* =================== CASE: TAB: LOANS =================== */}
+                  {activeTab === 'loans' && (
+                    <LazyTab>
+                      <div className="space-y-6">
+                        <LoansTracker
+                          loans={state.loansGiven || []}
+                          cashAccounts={state.cashAccounts}
+                          cards={state.cards}
+                          onAddLoan={handleAddLoan}
+                          onAddSettlement={handleMakeLoanSettlement}
+                          onDeleteLoan={handleDeleteLoan}
+                          onIncreaseLoan={handleIncreaseLoan}
+                          currency={state.currency}
+                        />
+                      </div>
+                    </LazyTab>
+                  )}
+
+                  {/* =================== CASE: TAB: REPORTS =================== */}
+                  {activeTab === 'reports' && (
+                    <LazyTab>
+                      <ReportsCentre
+                        transactions={state.transactions}
+                        incomes={state.incomes}
+                        expenses={state.expenses}
+                        debts={state.debts}
+                        loansGiven={state.loansGiven || []}
+                        currency={state.currency}
+                        cashAccounts={state.cashAccounts}
+                        cards={state.cards}
+                        onSelectTransaction={openLedgerEntry}
+                        subscriptions={state.subscriptions || []}
+                        onToggleSubscriptionStatus={handleToggleSubscriptionStatus}
+                        onPaySubscription={handlePaySubscription}
+                      />
+                    </LazyTab>
+                  )}
+                </div>
+
+                {isMobileNavOpen && (
+                  <WorkspaceMenu
+                    active={activeTab}
+                    navigate={setActiveTab}
+                    close={() => setIsMobileNavOpen(false)}
+                    settings={() => setIsSettingsOpen(true)}
+                    profile={() => setIsProfileOpen(true)}
+                    alerts={() => setIsNotifOpen(true)}
+                    logout={performLogout}
+                  >
+                    {/* Compact Interactive Quick Statistics */}
+                    <div className="p-4 bg-[var(--surface-2)] border border-[var(--line)] rounded-2xl flex justify-around items-center gap-3">
+                      <div className="text-center">
+                        <span className="eyebrow block mb-0.5">Net Worth</span>
+                        <span
+                          className={`text-xs font-mono font-bold leading-none ${aggregateActiveWealth < 0 ? 'text-[var(--danger)]' : 'text-[var(--ink)]'}`}
+                        >
+                          {formatMoney(state.currency, aggregateActiveWealth, { maxFractionDigits: 0 })}
+                        </span>
+                      </div>
+                      <div className="w-px h-6 bg-[var(--line)]" />
+                      <div className="text-center">
+                        <span className="eyebrow block mb-0.5">Cashflow</span>
+                        <span
+                          className={`text-xs mono font-bold leading-none ${currentMonthInflow - currentMonthOutflow >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--danger)]'}`}
+                        >
+                          {formatMoney(state.currency, currentMonthInflow - currentMonthOutflow, {
+                            maxFractionDigits: 0,
+                          })}
+                        </span>
+                      </div>
+                      <div className="w-px h-6 bg-[var(--line)]" />
+                      <div className="text-center">
+                        <span className="eyebrow block mb-0.5">Savings Rate</span>
+                        <span className="text-xs font-semibold mono text-[var(--ink)] leading-none">
+                          {currentMonthInflow > 0
+                            ? Math.round(((currentMonthInflow - currentMonthOutflow) / currentMonthInflow) * 100)
+                            : 0}
+                          %
+                        </span>
+                      </div>
+                    </div>
+                  </WorkspaceMenu>
+                )}
+                {/* Notification sheet slideover drawer */}
+                <NotificationDrawer
+                  notifications={state.notifications}
+                  onMarkRead={handleMarkNotificationRead}
+                  onClear={handleClearNotification}
+                  onClearAll={handleClearAllNotifications}
+                  isOpen={isNotifOpen}
+                  onClose={() => setIsNotifOpen(false)}
+                />
+
+                {/* System Settings overlay modal */}
+                {isSettingsOpen && (
+                  <React.Suspense fallback={null}>
+                    <SettingsModal
+                      onCloudLoaded={(cloud) => {
+                        ledgerGeneration.current++;
+                        hydrationInFlight.current = false;
+                        setState(migrateStateCards(cloud));
+                        setRealtimeSyncStatus('synced');
+                        setRealtimeSyncError(null);
+                      }}
+                      onLedgerWiped={(empty) => {
+                        ledgerGeneration.current++;
+                        hydrationInFlight.current = false;
+                        setState(empty);
+                      }}
                       state={state}
                       userEmail={userEmail}
-                      aggregateActiveWealth={aggregateActiveWealth}
-                      totalCashAmount={totalCashAmount}
-                      totalDebitCardsAmount={totalDebitCardsAmount}
-                      totalCreditCardsAmount={totalCreditCardsAmount}
-                      totalDebtsAmount={totalDebtsAmount}
-                      totalLoansGiven={totalLoansGiven}
-                      currentMonthLabel={currentMonthLabel}
-                      currentMonthInflow={currentMonthInflow}
-                      currentMonthOutflow={currentMonthOutflow}
-                      setActiveTab={setActiveTab}
-                      onTransfer={showTransfer}
-                      setEditingTransactionId={openLedgerEntry}
-                      onNotificationClick={() => setIsNotifOpen(true)}
-                      onAddIncome={handleAddIncome}
-                      onAddExpense={handleAddExpense}
+                      updateState={updateState}
+                      exportStateAsJSON={exportStateAsJSON}
+                      handleJSONRestore={handleJSONRestore}
+                      isOpen={isSettingsOpen}
+                      onClose={() => {
+                        setIsSettingsOpen(false);
+                        // Pick up app-lock changes (PIN, always-lock, idle timeout)
+                        // without needing a reload.
+                        if (userEmail) {
+                          void getAppLockStatus(userEmail).then((s) => {
+                            if (s) setAppLockStatus(s);
+                          });
+                        }
+                      }}
+                      onLogout={() => {
+                        performLogout();
+                        setIsSettingsOpen(false);
+                      }}
                     />
-                  </LazyTab>
+                  </React.Suspense>
                 )}
-
-                {/* =================== CASE: TAB: BUDGETS =================== */}
-                {activeTab === 'budgets' && (
-                  <LazyTab>
-                    <BudgetsSection
-                      budgets={computedBudgets}
-                      currency={state.currency}
-                      onUpdateBudgetLimit={handleUpdateBudgetLimit}
-                      onAddBudget={handleAddBudget}
-                      onRemoveBudget={handleRemoveBudget}
-                      onClearAllBudgets={handleClearAllBudgets}
-                    />
-                  </LazyTab>
-                )}
-
-                {/* =================== CASE: TAB: GOALS =================== */}
-                {activeTab === 'goals' && (
-                  <LazyTab>
-                    <GoalsSection
-                      goals={state.savingsGoals || []}
-                      currency={state.currency}
-                      cashAccounts={state.cashAccounts}
-                      onAddGoal={handleAddGoal}
-                      onModifyGoalFunds={handleModifyGoalFunds}
-                      onRemoveGoal={handleRemoveGoal}
-                      onClearAllGoals={handleClearAllGoals}
-                    />
-                  </LazyTab>
-                )}
-
-                {/* =================== CASE: TAB: ACCOUNTS =================== */}
-                {activeTab === 'accounts' && (
-                  <LazyTab>
-                    <div className="space-y-6">
-                      <CashCardManagement
-                        action={walletAction}
-                        clearAction={setWalletAction}
-                        cashAccounts={state.cashAccounts}
-                        cards={state.cards}
-                        onAddCashAccount={handleAddCashAccount}
-                        onEditCashAccount={handleEditCashAccount}
-                        onAddCard={handleAddCard}
-                        onDeleteCard={handleDeleteCard}
-                        onDeleteCashAccount={handleDeleteCashAccount}
-                        currency={state.currency}
-                        onUpdateCard={handleUpdateCard}
-                        onApplyCardCharge={handleApplyCardCharge}
-                        onDeleteCardCharge={handleDeleteCardCharge}
-                      />
-                      <TransferFunds
-                        cashAccounts={state.cashAccounts}
-                        cards={state.cards}
-                        currency={state.currency}
-                        onTransferFunds={handleTransferFunds}
-                      />
-                    </div>
-                  </LazyTab>
-                )}
-
-                {/* =================== CASE: TAB: INFLOWS_OUTFLOWS =================== */}
-                {activeTab === 'inflow_outflow' && (
-                  <LazyTab>
-                    <div className="entry-workspace">
-                      <div className="col-span-1 lg:col-span-5 xl:col-span-4 w-full">
-                        <InflowsOutflows
-                          transactions={state.transactions}
-                          loans={state.loansGiven}
-                          debts={state.debts}
-                          onMove={handleTransferFunds}
-                          onFinance={(purpose, card, amount, date, person, linked, due) => {
-                            if (purpose === 'lend' && person.length >= 3) {
-                              handleAddLoan({
-                                borrowerName: person,
-                                totalAmount: amount,
-                                dateGiven: date,
-                                sourceAccountId: card.id,
-                                sourceAccountType: 'card',
-                                sourceAccountName: card.cardName,
-                                notes: '',
-                              });
-                              return true;
-                            }
-                            if (purpose === 'borrow' && person.length >= 3 && due >= date)
-                              return handleAddDebt(
-                                {
-                                  debtSource: person,
-                                  totalAmount: amount,
-                                  dueDate: due,
-                                  notes: '',
-                                  accountId: card.id,
-                                  accountType: 'card',
-                                  accountName: card.cardName,
-                                },
-                                date,
-                              );
-                            if (
-                              purpose === 'repaid' &&
-                              state.loansGiven.some(
-                                (l) => l.id === linked && compareMoney(l.remainingAmount, amount) >= 0,
-                              )
-                            ) {
-                              handleMakeLoanSettlement(linked, amount, card.id, 'card', card.cardName, 0, date);
-                              return true;
-                            }
-                            if (
-                              purpose === 'pay' &&
-                              state.debts.some((d) => d.id === linked && compareMoney(d.remainingAmount, amount) >= 0)
-                            ) {
-                              handleMakeDebtPayment(linked, amount, card.id, 'card', 0, date);
-                              return true;
-                            }
-                            showToast('error', 'Check the name, dates and outstanding balance.');
-                            return false;
-                          }}
-                          cashAccounts={state.cashAccounts}
-                          cards={state.cards}
-                          onAddIncome={handleAddIncome}
-                          onAddExpense={handleAddExpense}
-                          currency={state.currency}
-                        />
-                      </div>
-                      <div className="col-span-1 lg:col-span-7 xl:col-span-8 w-full">
-                        <SubscriptionManagement
-                          subscriptions={state.subscriptions || []}
-                          cashAccounts={state.cashAccounts}
-                          cards={state.cards}
-                          currency={state.currency}
-                          onAddSubscription={handleAddSubscription}
-                          onDeleteSubscription={handleDeleteSubscription}
-                          onToggleSubscriptionStatus={handleToggleSubscriptionStatus}
-                          onPaySubscription={handlePaySubscription}
-                        />
-                      </div>
-                    </div>
-                  </LazyTab>
-                )}
-
-                {/* =================== CASE: TAB: DEBTS =================== */}
-                {activeTab === 'debts' && (
-                  <LazyTab>
-                    <div className="space-y-6">
-                      <DebtTracker
-                        debts={state.debts}
-                        cashAccounts={state.cashAccounts}
-                        cards={state.cards}
-                        onAddDebt={handleAddDebt}
-                        onIncreaseDebt={handleIncreaseDebt}
-                        onMakeDebtPayment={handleMakeDebtPayment}
-                        onDeleteDebt={handleDeleteDebt}
-                        currency={state.currency}
-                      />
-                      <CreditCardManagement
-                        creditCards={state.cards.filter((c) => c.cardType === 'Credit')}
-                        cashAccounts={state.cashAccounts}
-                        cards={state.cards}
-                        currency={state.currency}
-                        transactions={state.transactions}
-                        creditCardPurchases={state.creditCardPurchases}
-                        creditCardInstallments={state.creditCardInstallments}
-                        creditCardInstallmentPayments={state.creditCardInstallmentPayments}
-                        onPayCard={handlePayCreditCard}
-                        onAddPurchase={handleAddCreditCardPurchase}
-                        onUpdateCard={handleUpdateCard}
-                        onCreateInstallmentPlan={handleCreateInstallmentPlan}
-                        onPayInstallmentPayment={handlePayInstallmentPayment}
-                      />
-                    </div>
-                  </LazyTab>
-                )}
-
-                {/* =================== CASE: TAB: LOANS =================== */}
-                {activeTab === 'loans' && (
-                  <LazyTab>
-                    <div className="space-y-6">
-                      <LoansTracker
-                        loans={state.loansGiven || []}
-                        cashAccounts={state.cashAccounts}
-                        cards={state.cards}
-                        onAddLoan={handleAddLoan}
-                        onAddSettlement={handleMakeLoanSettlement}
-                        onDeleteLoan={handleDeleteLoan}
-                        onIncreaseLoan={handleIncreaseLoan}
-                        currency={state.currency}
-                      />
-                    </div>
-                  </LazyTab>
-                )}
-
-                {/* =================== CASE: TAB: REPORTS =================== */}
-                {activeTab === 'reports' && (
-                  <LazyTab>
-                    <ReportsCentre
-                      transactions={state.transactions}
-                      incomes={state.incomes}
-                      expenses={state.expenses}
-                      debts={state.debts}
-                      loansGiven={state.loansGiven || []}
-                      currency={state.currency}
-                      cashAccounts={state.cashAccounts}
-                      cards={state.cards}
-                      onSelectTransaction={openLedgerEntry}
-                      subscriptions={state.subscriptions || []}
-                      onToggleSubscriptionStatus={handleToggleSubscriptionStatus}
-                      onPaySubscription={handlePaySubscription}
-                    />
-                  </LazyTab>
-                )}
-              </div>
-
-              {isMobileNavOpen && (
-                <WorkspaceMenu
-                  active={activeTab}
-                  navigate={setActiveTab}
-                  close={() => setIsMobileNavOpen(false)}
-                  settings={() => setIsSettingsOpen(true)}
-                  profile={() => setIsProfileOpen(true)}
-                  alerts={() => setIsNotifOpen(true)}
-                  logout={performLogout}
-                >
-                  {/* Compact Interactive Quick Statistics */}
-                  <div className="p-4 bg-[var(--surface-2)] border border-[var(--line)] rounded-2xl flex justify-around items-center gap-3">
-                    <div className="text-center">
-                      <span className="eyebrow block mb-0.5">Net Worth</span>
-                      <span
-                        className={`text-xs font-mono font-bold leading-none ${aggregateActiveWealth < 0 ? 'text-[var(--danger)]' : 'text-[var(--ink)]'}`}
-                      >
-                        {formatMoney(state.currency, aggregateActiveWealth, { maxFractionDigits: 0 })}
-                      </span>
-                    </div>
-                    <div className="w-px h-6 bg-[var(--line)]" />
-                    <div className="text-center">
-                      <span className="eyebrow block mb-0.5">Cashflow</span>
-                      <span
-                        className={`text-xs mono font-bold leading-none ${currentMonthInflow - currentMonthOutflow >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--danger)]'}`}
-                      >
-                        {formatMoney(state.currency, currentMonthInflow - currentMonthOutflow, {
-                          maxFractionDigits: 0,
-                        })}
-                      </span>
-                    </div>
-                    <div className="w-px h-6 bg-[var(--line)]" />
-                    <div className="text-center">
-                      <span className="eyebrow block mb-0.5">Savings Rate</span>
-                      <span className="text-xs font-semibold mono text-[var(--ink)] leading-none">
-                        {currentMonthInflow > 0
-                          ? Math.round(((currentMonthInflow - currentMonthOutflow) / currentMonthInflow) * 100)
-                          : 0}
-                        %
-                      </span>
-                    </div>
-                  </div>
-                </WorkspaceMenu>
-              )}
-              {/* Notification sheet slideover drawer */}
-              <NotificationDrawer
-                notifications={state.notifications}
-                onMarkRead={handleMarkNotificationRead}
-                onClear={handleClearNotification}
-                onClearAll={handleClearAllNotifications}
-                isOpen={isNotifOpen}
-                onClose={() => setIsNotifOpen(false)}
-              />
-
-              {/* System Settings overlay modal */}
-              <SettingsModal
-                onCloudLoaded={(cloud) => {
-                  ledgerGeneration.current++;
-                  hydrationInFlight.current = false;
-                  setState(migrateStateCards(cloud));
-                  setRealtimeSyncStatus('synced');
-                  setRealtimeSyncError(null);
-                }}
-                onLedgerWiped={(empty) => {
-                  ledgerGeneration.current++;
-                  hydrationInFlight.current = false;
-                  setState(empty);
-                }}
-                state={state}
-                userEmail={userEmail}
-                updateState={updateState}
-                exportStateAsJSON={exportStateAsJSON}
-                handleJSONRestore={handleJSONRestore}
-                isOpen={isSettingsOpen}
-                onClose={() => {
-                  setIsSettingsOpen(false);
-                  // Pick up app-lock changes (PIN, always-lock, idle timeout)
-                  // without needing a reload.
-                  if (userEmail) {
-                    void getAppLockStatus(userEmail).then((s) => {
-                      if (s) setAppLockStatus(s);
-                    });
-                  }
-                }}
-                onLogout={() => {
-                  performLogout();
-                  setIsSettingsOpen(false);
-                }}
-              />
-            </section>
+              </section>
+            )}
           </main>
 
           {editingTransactionId && state.transactions.some((t) => t.id === editingTransactionId) && (
-            <TransactionEditModal
-              transaction={state.transactions.find((t) => t.id === editingTransactionId)!}
-              cashAccounts={state.cashAccounts}
-              cards={state.cards}
-              onClose={() => setEditingTransactionId(null)}
-              onDelete={handleDeleteTransaction}
-              onSave={handleEditTransaction}
-              currency={state.currency}
-            />
+            <React.Suspense fallback={null}>
+              <TransactionEditModal
+                transaction={state.transactions.find((t) => t.id === editingTransactionId)!}
+                cashAccounts={state.cashAccounts}
+                cards={state.cards}
+                onClose={() => setEditingTransactionId(null)}
+                onDelete={handleDeleteTransaction}
+                onSave={handleEditTransaction}
+                currency={state.currency}
+              />
+            </React.Suspense>
           )}
 
           {/* Global Command Palette System */}

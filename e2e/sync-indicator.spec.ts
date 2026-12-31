@@ -1,5 +1,4 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
-import { loadEnv } from 'vite';
 import { loginUser, registerUser, uniqueEmail, type TestUser } from './auth';
 
 /**
@@ -19,13 +18,9 @@ const UNAVAILABLE = 'bg-[var(--ink-3)]';
 
 /**
  * Green means the server confirmed the write, so it needs a real Supabase
- * project. Without VITE_SUPABASE_URL the client correctly reports the cloud as
- * unreachable and the dot stays gray forever — CI authenticates against the
- * server's in-memory fallback, which the browser cannot see. Resolved the same
- * way Vite resolves it, so the test skips on "not configured" rather than on
- * "cloud is down", which would hide a genuine regression.
+ * project configured explicitly for this browser test run.
  */
-const hasCloud = Boolean(loadEnv('development', process.cwd(), 'VITE_').VITE_SUPABASE_URL?.trim());
+const hasCloud = Boolean(process.env.E2E_SUPABASE_URL?.trim());
 
 test.describe('Login overlay focus containment', () => {
   test('hidden chrome is out of the tab order while the overlay is up', async ({ page }) => {
