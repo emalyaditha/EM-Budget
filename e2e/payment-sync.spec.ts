@@ -165,6 +165,42 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
   await expect(phone.locator('#supabase-sync-error-diagnostic-panel')).toHaveCount(0);
   verify(await stored(phone));
   expect(writes).toBe(1);
+  const opening = {
+    id: 'server-a',
+    borrowerName: 'Sample A',
+    totalAmount: 500,
+    remainingAmount: 500,
+    sourceAccountType: 'opening',
+    sourceAccountId: '',
+    sourceAccountName: 'Opening balance',
+    status: 'Active',
+    notes: '',
+    settlements: [],
+    dateGiven: '2026-01-01',
+  } as const;
+  cloud.loansGiven = [
+    { ...opening, settlements: [] },
+    { ...opening, settlements: [], id: 'server-b', borrowerName: 'Sample B' },
+  ];
+  await phone.addInitScript((row) => {
+    if (sessionStorage.getItem('loan-test')) return;
+    sessionStorage.setItem('loan-test', 'done');
+    const key = 'cashflow_manager_state_v1';
+    const ledger = JSON.parse(localStorage.getItem(key)!);
+    ledger.loansGiven = [{ ...row, id: 'device-a' }];
+    ledger.notifications = [];
+    localStorage.setItem(key, JSON.stringify(ledger));
+    localStorage.setItem('cashflow_manager_state_dirty_owner_v1', 'sync@example.com');
+    localStorage.setItem('cashflow_base_v1:sync@example.com', 'older');
+  }, opening);
+  await phone.reload();
+  await expect
+    .poll(async () => (await stored(phone)).loansGiven.map((row) => row.id))
+    .toEqual(['server-a', 'server-b']);
+  expect(
+    await phone.evaluate(() => JSON.parse(localStorage.getItem('em_budget_restore_backup_v1')!).loansGiven[0].id),
+  ).toBe('device-a');
+  expect(writes).toBe(1);
   // Same transactions and balances can still hide a debt edit.
   await phone.setViewportSize({ width: 390, height: 844 });
   await phone.addInitScript(() => {
