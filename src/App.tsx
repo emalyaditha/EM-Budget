@@ -69,6 +69,7 @@ const Dashboard = lazy(() => import('./components/Dashboard'));
 import LazyTab from './components/LazyTab';
 import {
   getSupabaseConfig,
+  cloudRevisionChanged,
   syncStateToSupabase,
   isEmailLoadedFromCloud,
   syncStateFromSupabase,
@@ -813,11 +814,27 @@ export default function App() {
         reading = false;
       }
     };
+    // Keep foreground devices current even when nobody switches tabs.
+    const timer = window.setInterval(() => {
+      if (
+        !navigator.onLine ||
+        reading ||
+        document.hidden ||
+        hydrationInFlight.current ||
+        !getSupabaseConfig().autoSync ||
+        isStateDirty(userEmail)
+      )
+        return;
+      void cloudRevisionChanged(userEmail).then((changed) => {
+        if (!stopped && changed && !isStateDirty(userEmail)) void refresh();
+      });
+    }, 45000);
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       stopped = true;
+      window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);

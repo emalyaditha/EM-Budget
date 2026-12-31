@@ -22,6 +22,7 @@ export function todayLocal(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+export const SYNC_BASE = 'em_budget_confirmed_v1';
 const STORAGE_KEY = 'cashflow_manager_state_v1';
 const STORAGE_OWNER_KEY = 'cashflow_manager_state_owner_v1';
 const STORAGE_DIRTY_OWNER_KEY = 'cashflow_manager_state_dirty_owner_v1';
@@ -129,7 +130,15 @@ export function saveStateToStorage(state: AppState, ownerEmail?: string) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     if (ownerEmail) localStorage.setItem(STORAGE_OWNER_KEY, ownerEmail.trim().toLowerCase());
   } catch (error) {
-    logger.error('Failed to preserve financial state offline:', error);
+    // A recoverable comparison cache must never crowd out pending edits.
+    try {
+      localStorage.removeItem(SYNC_BASE);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (ownerEmail) localStorage.setItem(STORAGE_OWNER_KEY, ownerEmail.trim().toLowerCase());
+      return;
+    } catch {
+      logger.error('Failed to preserve financial state offline:', error);
+    }
   }
 }
 
@@ -143,6 +152,7 @@ export function loadStateFromStorage(defaultState: AppState, ownerEmail?: string
     if (ownerEmail && owner && owner !== ownerEmail.trim().toLowerCase()) {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(STORAGE_OWNER_KEY);
+      localStorage.removeItem(SYNC_BASE);
       return defaultState;
     }
     const parsed = JSON.parse(serialized);
@@ -187,6 +197,7 @@ export function clearLocalLedger(email: string) {
   const key = email.trim().toLowerCase();
   const owner = localStorage.getItem(STORAGE_OWNER_KEY)?.trim().toLowerCase();
   if (!owner || owner === key) localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(SYNC_BASE);
   const backup = localStorage.getItem(RESTORE_BACKUP_KEY);
   if (backup && JSON.parse(backup)?.userProfile?.email?.trim().toLowerCase() === key)
     localStorage.removeItem(RESTORE_BACKUP_KEY);
