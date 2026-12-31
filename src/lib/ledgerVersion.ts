@@ -1,3 +1,4 @@
+import { DEFAULT_APP_STATE } from '../initialData';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AppState } from '../types';
 import { generateUniqueId, isStateDirty, markStateDirty } from '../utils';
@@ -84,11 +85,90 @@ export function sameLedger(local: AppState, remote: Partial<AppState> | null, em
     remote.userProfile?.email?.trim().toLowerCase() !== email
   )
     return false;
-  function content(ledger: Partial<AppState>) {
-    const copy = { ...ledger, pinCode: '' };
-    Reflect.deleteProperty(copy, 'syncRevision');
-    Reflect.deleteProperty(copy, 'syncParent');
-    return comparable(copy);
+  return comparable(ledgerContent(local)) === comparable(ledgerContent(remote));
+}
+
+// Normalize the same defaults applied on load. Timestamp-only writes carry
+// no ledger changes. Transaction dates, amounts and array order still matter.
+export function ledgerContent(ledger: Partial<AppState>): Record<string, unknown> {
+  const copy = { ...DEFAULT_APP_STATE, ...ledger, pinCode: '' };
+  Reflect.deleteProperty(copy, 'syncRevision');
+  Reflect.deleteProperty(copy, 'syncParent');
+  return JSON.parse(
+    JSON.stringify(copy, (field, value) => (field === 'updatedAt' || field === 'updated_at' ? undefined : value)),
+  );
+}
+
+const labels: Record<string, string> = {
+  userProfile: 'Profile',
+  loansGiven: 'Loans given',
+  cashAccounts: 'Cash wallets',
+  cards: 'Cards',
+  remainingAmount: 'Remaining balance',
+  notifications: 'Notifications',
+  avatarUrl: 'Profile photo',
+  debts: 'Debts',
+  pinEnabled: 'App lock',
+  creditCardInstallmentPayments: 'Installment payments',
+};
+function label(field: string) {
+  const words = field.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ');
+  return labels[field] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
+function describe(field: string, value: unknown) {
+  if (value === undefined) return 'Missing';
+  if (value === null) return 'Empty';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'number') return value.toLocaleString('en-US', { maximumFractionDigits: 10 });
+  if (
+    typeof value === 'string' &&
+    /^(name|title|debtSource|borrowerName|status|category|currency|date|dueDate|cardName|bankName|lastPaidDate)$/.test(
+      field,
+    )
+  )
+    return value || 'Empty';
+  if (Array.isArray(value)) return value.length + ' records';
+  return 'Different';
+}
+
+export function ledgerDifferences(local: AppState, cloud: Partial<AppState>) {
+  const rows: { section: string; path: string; device: string; cloud: string }[] = [];
+  function visit(a: unknown, b: unknown, keys: string[]) {
+    if (comparable(a) === comparable(b)) return;
+    if (Array.isArray(a) && Array.isArray(b) && [...a, ...b].every((row) => typeof row?.id === 'string')) {
+      const left = new Map(a.map((row) => [row.id, row]));
+      const right = new Map(b.map((row) => [row.id, row]));
+      const start = rows.length;
+      for (const id of new Set([...left.keys(), ...right.keys()])) {
+        const row = left.get(id) ?? right.get(id);
+        const name =
+          row.cardName || row.debtSource || row.borrowerName || row.name || row.title || 'Record ' + (rows.length + 1);
+        visit(left.get(id), right.get(id), [...keys, String(name)]);
+      }
+      if (rows.length > start) return;
+      rows.push({
+        section: keys[0],
+        path: keys.map(label).join(' › ') + ' › Record order',
+        device: 'Device order',
+        cloud: 'Cloud order',
+      });
+      return;
+    }
+    if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+      const left = a as Record<string, unknown>,
+        right = b as Record<string, unknown>;
+      for (const field of new Set([...Object.keys(left), ...Object.keys(right)]))
+        visit(left[field], right[field], [...keys, field]);
+      return;
+    }
+    const field = keys[keys.length - 1];
+    rows.push({
+      section: keys[0],
+      path: keys.map(label).join(' › '),
+      device: describe(field, a),
+      cloud: describe(field, b),
+    });
   }
-  return content(local) === content(remote);
+  visit(ledgerContent(local), ledgerContent(cloud), []);
+  return rows;
 }

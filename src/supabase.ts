@@ -931,6 +931,7 @@ export async function syncStateFromSupabase(
     isCurrent?: () => boolean;
     reviewedVersion?: string;
     localAtLogin?: AppState;
+    matchingCopy?: AppState;
   } = {},
 ): Promise<{ success: boolean; state?: AppState; error?: string }> {
   const client = getSupabaseClient();
@@ -957,7 +958,8 @@ export async function syncStateFromSupabase(
           pulls.get(cacheKey) !== ticket ||
           syncChains[cacheKey] !== pending ||
           wiping.has(cacheKey) ||
-          (options.manual && (started !== editId(cacheKey) || (!options.replacePending && isStateDirty(email))))
+          (options.manual &&
+            (started !== editId(cacheKey) || (!options.replacePending && !options.matchingCopy && isStateDirty(email))))
         )
           return { success: false, error: 'The ledger changed during pull. Please try again.' };
         if (options.reviewedVersion !== undefined && options.reviewedVersion !== version)
@@ -970,9 +972,11 @@ export async function syncStateFromSupabase(
           editId(cacheKey) === undefined &&
           isStateDirty(email) &&
           sameLedger(options.localAtLogin, snapshot, cacheKey);
-        if (!options.replacePending && !alreadySaved && !canAcceptPull(cacheKey, version))
+        if (options.matchingCopy && !sameLedger(options.matchingCopy, snapshot, cacheKey))
+          return { success: false, error: 'The copies differ. Refresh the comparison.' };
+        if (!options.replacePending && !options.matchingCopy && !alreadySaved && !canAcceptPull(cacheKey, version))
           return { success: false, error: conflictMessage };
-        if (options.replacePending || alreadySaved) {
+        if (options.replacePending || options.matchingCopy || alreadySaved) {
           clearStateDirty(email);
           clearTombstones(email);
         }

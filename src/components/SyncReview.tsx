@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppState } from '../types';
 import { getSupabaseClient, syncStateFromSupabase } from '../supabase';
-import { readSnapshot, comparable } from '../lib/ledgerVersion';
+import { readSnapshot, comparable, ledgerDifferences, sameLedger } from '../lib/ledgerVersion';
 import { exportStateAsJSON, savePreRestoreBackup } from '../utils';
 import { formatMoney } from '../lib/money';
 
@@ -9,6 +9,7 @@ interface Review {
   local: AppState;
   cloud: Partial<AppState>;
   version: string;
+  changes: ReturnType<typeof ledgerDifferences>;
 }
 
 function differences(source: Partial<AppState>, other: Partial<AppState>) {
@@ -51,7 +52,26 @@ export default function SyncReview({
         !Array.isArray(state.debts)
       )
         throw Error('A complete cloud copy is unavailable.');
-      setReview({ local, cloud: state, version });
+      if (
+        state.userProfile?.email?.trim().toLowerCase() !== email.trim().toLowerCase() ||
+        local.userProfile?.email?.trim().toLowerCase() !== email.trim().toLowerCase()
+      ) {
+        throw Error('Check the account email on both devices before continuing.');
+      }
+      if (sameLedger(local, state, email.trim().toLowerCase())) {
+        const result = await syncStateFromSupabase(email, {
+          manual: true,
+          matchingCopy: local,
+          reviewedVersion: version,
+          isCurrent: () => current.current === local,
+        });
+        if (result.success && result.state) {
+          onLoad(result.state);
+          return;
+        }
+        throw Error(result.error || 'Refresh the comparison.');
+      }
+      setReview({ local, cloud: state, version, changes: ledgerDifferences(local, state) });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not read cloud copy.');
     } finally {
@@ -96,6 +116,23 @@ export default function SyncReview({
       {error && <p role="alert">{error}</p>}
       {active && (
         <>
+          <div className="space-y-2">
+            {active.changes.every((row) => row.section === 'userProfile' || row.section === 'notifications') && (
+              <p className="font-semibold">Financial records match. Only profile or notification details differ.</p>
+            )}
+            <p className="font-semibold">Differences across the ledger</p>
+            <ul className="max-h-64 overflow-auto divide-y divide-[var(--line)]">
+              {active.changes.map((change, i) => (
+                <li key={i} className="py-2 break-words">
+                  <strong>{change.path}</strong>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <span>This device · {change.device}</span>
+                    <span>Cloud · {change.cloud}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {[local, active.cloud].map((side, i) => {
               const changes = differences(side, i === 0 ? active.cloud : local);
