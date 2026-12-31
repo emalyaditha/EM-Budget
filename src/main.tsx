@@ -28,3 +28,10 @@ createRoot(document.getElementById('root')!).render(
     </ThemeProvider>
   </StrictMode>,
 );
+
+// An asynchronously inserted stylesheet lets the app paint with its fallback fonts.
+const fonts = document.createElement('link');
+fonts.rel = 'stylesheet';
+fonts.href =
+  'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap';
+document.head.appendChild(fonts);
