@@ -79,6 +79,30 @@ test('review SMS, prevent duplicate saves, move ATM cash and discard privately',
   await expect.poll(async () => (await stored()).cashAccounts[0].balance).toBe(25);
   expect((await stored()).cards[0].currentBalance).toBe(8749.5);
   expect((await stored()).transactions.some((t) => t.type === 'transfer')).toBe(false);
+  await page.getByRole('button', { name: 'Transactions', exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open();
+  const atm =
+    'LKR 1,005.00 debited from AC **1234 via ATM at SAMPLE BRANCH CASH SET\n31/12/2026 14:14:30\nTo Inq Call 0110000000\nGet protected -Do not Share OTP';
+  await input.fill(atm);
+  const fee = panel.getByLabel(/Bank fee included/);
+  const saveAtm = panel.getByRole('button', { name: 'Save withdrawal' });
+  await expect(fee).toHaveValue('5.00');
+  await expect(panel.getByText('LKR 1,000.00')).toBeVisible();
+  await fee.fill('1005');
+  await expect(saveAtm).toBeDisabled();
+  await fee.fill('0');
+  await expect(panel.getByText('LKR 1,005.00', { exact: true })).toBeVisible();
+  await fee.fill('5');
+  await saveAtm.click();
+  await expect.poll(async () => (await stored()).cards[0].currentBalance).toBe(7744.5);
+  const posted = await stored();
+  expect(posted.cashAccounts[0].balance).toBe(1025);
+  expect(posted.transactions.filter((t) => t.category === 'Transfer Fee').map((t) => t.amount)).toEqual([5]);
+  await open();
+  await input.fill(atm);
+  await expect(panel.getByRole('checkbox')).toBeVisible();
+  await expect(saveAtm).toBeDisabled();
 });
 
 test('SMS loans, repayments, own transfers and income stay separate', async ({ page }) => {

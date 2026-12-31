@@ -23,6 +23,31 @@ describe('Bank alert import', () => {
       merchant: 'ATM KANDY',
       date: '2026-12-02',
     }));
+  it('reads an ATM debit with a trailing OTP safety notice', () => {
+    expect(
+      parseBankSms(
+        'LKR 1,005.00 debited from AC **1234 via ATM at SAMPLE BRANCH CASH SET\n31/12/2026 14:14:30\nTo Inq Call 0110000000\nGet protected -Do not Share OTP',
+      ),
+    ).toMatchObject({
+      direction: 'out',
+      kind: 'withdrawal',
+      amount: '1005.00',
+      atmFee: '5.00',
+      merchant: 'SAMPLE BRANCH CASH SET',
+      last4: '1234',
+      date: '2026-12-31',
+    });
+  });
+  it.each([
+    'LKR 1,000.00 debited via ATM',
+    'USD 1005 debited via ATM',
+    'LKR 1005 debited via POS',
+    'LKR 1005 withdrawn at ATM',
+  ])('does not assume a fee for %s', (text) => expect(parseBankSms(text)?.atmFee).toBe('0.00'));
+  it.each(['OTP 123456. Do not share OTP', 'Do not share OTP 123456', 'failed. Do not share OTP'])(
+    'rejects unsafe ATM text %s',
+    (footer) => expect(parseBankSms('LKR 1005 debited via ATM ' + footer)).toBeNull(),
+  );
   it('reads an explicit merchant and currency', () =>
     expect(parseBankSms('COMBANK POS purchase USD10.50 Merchant:NETFLIX, 2026-02-20')).toMatchObject({
       merchant: 'NETFLIX',
