@@ -46,15 +46,15 @@ export default function InstallmentSchedule({
       if (cashAccounts.length > 0) {
         setPaySourceId(cashAccounts[0].id);
         setPaySourceType('cash');
-      } else if (cards.some((c) => !c.isCanceled)) {
-        const first = cards.find((c) => !c.isCanceled);
+      } else if (cards.some((c) => !c.isCanceled && c.id !== installment.cardId)) {
+        const first = cards.find((c) => !c.isCanceled && c.id !== installment.cardId);
         if (first) {
           setPaySourceId(first.id);
           setPaySourceType('card');
         }
       }
     }
-  }, [cashAccounts, cards, paySourceId]);
+  }, [cashAccounts, cards, paySourceId, installment.cardId]);
 
   const handleSelectPaymentSource = (value: string) => {
     const [id, type] = value.split(':');
@@ -162,7 +162,7 @@ export default function InstallmentSchedule({
           </optgroup>
           <optgroup label="Cards">
             {cards
-              .filter((c) => !c.isCanceled)
+              .filter((c) => !c.isCanceled && c.id !== installment.cardId)
               .map((card) => (
                 <option key={card.id} value={`${card.id}:card`}>
                   {card.bankName || card.cardName} ({currency}

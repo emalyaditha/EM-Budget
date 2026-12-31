@@ -62,8 +62,14 @@ export default function DebtTracker({
     if (cashAccounts.length > 0 && !paySourceId) {
       setPaySourceId(cashAccounts[0].id);
       setPaySourceType('cash');
+    } else if (!paySourceId) {
+      const first = cards.find((c) => !c.isCanceled);
+      if (first) {
+        setPaySourceId(first.id);
+        setPaySourceType('card');
+      }
     }
-  }, [cashAccounts, paySourceId]);
+  }, [cashAccounts, cards, paySourceId]);
 
   const validateDebtForm = (src: string, amtStr: string, date: string, sub: boolean) => {
     const errs: Record<string, string> = {};
@@ -143,6 +149,10 @@ export default function DebtTracker({
     if (paySourceType === 'cash') availableBalance = cashAccounts.find((c) => c.id === paySourceId)?.balance ?? 0;
     else availableBalance = cards.find((c) => c.id === paySourceId)?.currentBalance ?? 0;
     const chargeNum = paySourceType === 'card' ? parseFloat(payBankCharge) || 0 : 0;
+    if (!Number.isFinite(chargeNum) || chargeNum < 0) {
+      setPaymentError('Enter a valid bank charge.');
+      return;
+    }
     if (availableBalance < amountNum + chargeNum) {
       setPaymentError(
         `Insufficient balance. Required ${currency} ${(amountNum + chargeNum).toLocaleString()}, available ${currency} ${availableBalance.toLocaleString()}`,
@@ -612,7 +622,7 @@ export default function DebtTracker({
                                 .filter((c) => !c.isCanceled)
                                 .map((card) => (
                                   <option key={card.id} value={`${card.id}:card`}>
-                                    {card.bankName} ({currency}
+                                    {card.bankName} · {card.cardName} ({currency}
                                     {card.currentBalance.toLocaleString()})
                                   </option>
                                 ))}

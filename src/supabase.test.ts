@@ -1,3 +1,4 @@
+import { beginEdit } from './lib/ledgerVersion';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Mock } from 'vitest';
 
@@ -153,7 +154,7 @@ describe('supabase.ts — sync functions', () => {
     expect(client.rpc).toHaveBeenCalledTimes(2);
     const payload = client.rpc.mock.calls[1][1];
     expect(payload.p_email).toBe(email);
-    expect(payload.p_state).toEqual({ ...empty, pinCode: '' });
+    expect(payload.p_state).toMatchObject({ ...empty, pinCode: '', syncRevision: expect.any(String) });
     for (const [field, value] of Object.entries(payload))
       if (!['p_state', 'p_email'].includes(field)) expect(value).toEqual([]);
   });
@@ -253,6 +254,10 @@ describe('supabase.ts — sync functions', () => {
       expect(result1.success).toBe(true);
 
       // Second sync with same state — should be skipped
+      const clientForRead = getSupabaseClient() as unknown as MockSupabaseClient;
+      const snapshot = createChain();
+      snapshot.maybeSingle.mockResolvedValue({ data: { state: clientForRead.rpc.mock.calls[0][1].p_state } });
+      clientForRead.from.mockReturnValue(snapshot);
       const result2 = await syncStateToSupabase('test@example.com', state);
       expect(result2.success).toBe(true);
     });
@@ -452,9 +457,8 @@ describe('supabase.ts — sync functions', () => {
       expect(result.error).toBeUndefined();
       const rpcCalls = client.rpc.mock.calls.filter((c) => c[0] === 'sync_complete_ledger');
       expect(rpcCalls.length).toBe(2);
-      // Success path still persists the full JSON snapshot to ledger_states.
-      const jsonUpserts = client.from.mock.calls.filter((c) => c[0] === 'ledger_states');
-      expect(jsonUpserts.length).toBe(1);
+      // One version check per attempt. Only the atomic RPC writes.
+      expect(client.from.mock.calls).toEqual([['ledger_states'], ['ledger_states']]);
     });
 
     it('returns an explicit error after persistent RPC failure', async () => {
@@ -504,7 +508,7 @@ describe('supabase.ts — sync functions', () => {
       const rpcCalls = client.rpc.mock.calls.filter((c) => c[0] === 'sync_complete_ledger');
       expect(rpcCalls.length).toBe(1);
       // No table writes at all on the failure path — the RPC is the only write path.
-      expect(client.from.mock.calls.length).toBe(0);
+      expect(client.from.mock.calls).toEqual([['ledger_states']]);
     });
   });
 
@@ -565,6 +569,47 @@ describe('supabase.ts — sync functions', () => {
       expect(isStateDirty('test@example.com')).toBe(true);
     });
 
+    it('keeps a newer payment dirty when the first upload finishes', async () => {
+      const email = 'test@example.com';
+      markEmailAsLoadedFromCloud(email);
+      const client = getSupabaseClient() as unknown as MockSupabaseClient;
+      beginEdit(email);
+      client.rpc.mockImplementationOnce(async () => {
+        beginEdit(email);
+        return { data: { success: true }, error: null };
+      });
+      expect((await syncStateToSupabase(email, makeTestState())).success).toBe(true);
+      expect(isStateDirty(email)).toBe(true);
+    });
+    it('blocks stale writes and retains local edits across a conflicting pull', async () => {
+      const email = 'test@example.com';
+      const client = getSupabaseClient() as unknown as MockSupabaseClient;
+      const chain = createChain();
+      client.from.mockReturnValue(chain);
+      const state = makeTestState();
+      chain.maybeSingle.mockResolvedValue({ data: { state: { ...state, syncRevision: 'v1' } } });
+      expect((await syncStateFromSupabase(email)).success).toBe(true);
+      beginEdit(email);
+      chain.maybeSingle.mockResolvedValue({ data: { state: { ...state, syncRevision: 'v2' } } });
+      expect((await syncStateToSupabase(email, { ...state, currency: 'USD' })).success).toBe(false);
+      expect(client.rpc).not.toHaveBeenCalled();
+      expect((await syncStateFromSupabase(email)).success).toBe(false);
+      expect(isStateDirty(email)).toBe(true);
+      expect((await syncStateFromSupabase(email, { manual: true, replacePending: true })).success).toBe(true);
+      expect(isStateDirty(email)).toBe(false);
+    });
+    it('refuses a manual pull when a payment is entered while waiting', async () => {
+      const email = 'test@example.com';
+      const client = getSupabaseClient() as unknown as MockSupabaseClient;
+      const chain = createChain();
+      client.from.mockReturnValue(chain);
+      chain.maybeSingle.mockImplementation(async () => {
+        beginEdit(email);
+        return { data: { state: makeTestState() } };
+      });
+      expect((await syncStateFromSupabase(email, { manual: true })).success).toBe(false);
+      expect(isStateDirty(email)).toBe(true);
+    });
     it('scopes the marker to its owner', () => {
       markStateDirty('test@example.com');
       expect(isStateDirty('test@example.com')).toBe(true);
