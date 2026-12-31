@@ -8,6 +8,7 @@ import { safeJson, fetchWithTimeout, withTimeout, retryWithBackoff } from './lib
 import { logger } from './lib/logger';
 import {
   canAcceptPull,
+  canResumeFromCloud,
   conflictMessage,
   editId,
   expectedVersion,
@@ -965,14 +966,16 @@ export async function syncStateFromSupabase(
         if (options.reviewedVersion !== undefined && options.reviewedVersion !== version)
           return { success: false, error: 'The cloud copy changed again. Review the latest copy first.' };
         // A mobile browser can close after commit and before the response.
-        // Only acknowledge the exact login copy if no edit intervened.
+        // Keep pending profile edits on the normal upload path when the
+        // version is still current. Resolve stale copies only after a full check.
         const alreadySaved =
           options.localAtLogin &&
           started === undefined &&
           editId(cacheKey) === undefined &&
           isStateDirty(email) &&
-          sameLedger(options.localAtLogin, snapshot, cacheKey);
-        if (options.matchingCopy && !sameLedger(options.matchingCopy, snapshot, cacheKey))
+          (sameLedger(options.localAtLogin, snapshot, cacheKey) ||
+            (!canAcceptPull(cacheKey, version) && canResumeFromCloud(options.localAtLogin, snapshot, cacheKey)));
+        if (options.matchingCopy && !canResumeFromCloud(options.matchingCopy, snapshot, cacheKey))
           return { success: false, error: 'The copies differ. Refresh the comparison.' };
         if (!options.replacePending && !options.matchingCopy && !alreadySaved && !canAcceptPull(cacheKey, version))
           return { success: false, error: conflictMessage };

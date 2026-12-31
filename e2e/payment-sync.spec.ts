@@ -129,7 +129,7 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
   await expect(page.getByText(/Unsynced changes on this device/)).toBeVisible();
   expect((await stored(page)).transactions).toHaveLength(2);
   await page.getByRole('button', { name: 'Close settings' }).click();
-  await page.getByRole('button', { name: 'Review differences' }).click();
+
   await expect(page.getByText('2 transactions · 1 new or changed')).toBeVisible();
   await expect(page.getByText('1 transaction · 0 new or changed')).toBeVisible();
   expect(writes).toBe(1);
@@ -138,13 +138,32 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
   await page.getByRole('button', { name: 'Back up this device and load cloud' }).click();
   await expect(page.getByText(/The cloud copy changed again/)).toBeVisible();
   expect((await stored(page)).transactions).toHaveLength(2);
-  await page.getByRole('button', { name: 'Review differences' }).click();
+  await page.getByRole('button', { name: 'Refresh comparison' }).click();
   page.once('dialog', (dialog) => dialog.accept());
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Back up this device and load cloud' }).click();
   expect((await download).suggestedFilename()).toMatch(/backup.*json/);
   await expect.poll(async () => (await stored(page)).transactions.length).toBe(1);
   verify(await stored(page));
+  expect(writes).toBe(1);
+  // A read notification and a stale avatar must not leave a phone paused.
+  await phone.addInitScript(() => {
+    const key = 'cashflow_manager_state_v1';
+    if (sessionStorage.getItem('cosmetic-test')) return;
+    sessionStorage.setItem('cosmetic-test', 'done');
+    const ledger = JSON.parse(localStorage.getItem(key)!);
+    ledger.userProfile.avatarUrl = 'old-photo';
+    ledger.notifications = [];
+    localStorage.setItem(key, JSON.stringify(ledger));
+    localStorage.setItem('cashflow_manager_state_dirty_owner_v1', 'sync@example.com');
+    localStorage.setItem('cashflow_base_v1:sync@example.com', 'older');
+  });
+  await phone.reload();
+  await expect
+    .poll(() => phone.evaluate(() => localStorage.getItem('cashflow_manager_state_dirty_owner_v1')))
+    .toBeNull();
+  await expect(phone.locator('#supabase-sync-error-diagnostic-panel')).toHaveCount(0);
+  verify(await stored(phone));
   expect(writes).toBe(1);
   // Same transactions and balances can still hide a debt edit.
   await phone.setViewportSize({ width: 390, height: 844 });
@@ -157,7 +176,7 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
     localStorage.setItem('cashflow_supabase_auto_sync_v1', 'false');
   });
   await phone.reload();
-  await phone.getByRole('button', { name: 'Review differences' }).click();
+
   await expect(phone.getByText('Debts › Sample Shop › Remaining balance')).toBeVisible();
   await expect(phone.getByText('This device · 1,500')).toBeVisible();
   await expect(phone.getByText('Cloud · 1,749.25')).toBeVisible();

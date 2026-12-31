@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppState } from '../types';
 import { getSupabaseClient, syncStateFromSupabase } from '../supabase';
-import { readSnapshot, comparable, ledgerDifferences, sameLedger } from '../lib/ledgerVersion';
+import { readSnapshot, comparable, ledgerDifferences, canResumeFromCloud } from '../lib/ledgerVersion';
 import { exportStateAsJSON, savePreRestoreBackup } from '../utils';
 import { formatMoney } from '../lib/money';
 
@@ -30,20 +30,26 @@ export default function SyncReview({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const current = useRef<AppState | null>(local);
+  const request = useRef(0);
   useEffect(() => {
     current.current = local;
+    void compare();
     return () => {
       current.current = null;
     };
-  }, [local]);
+    // The callback changes with parent renders. Recheck only on a new ledger or owner.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [local, email]);
   const active = review?.local === local ? review : undefined;
   async function compare() {
+    const ticket = ++request.current;
     setBusy(true);
     setError('');
     try {
       const client = getSupabaseClient();
       if (!client) throw Error('Check your connection and try again.');
       const { state, version } = await readSnapshot(client, email);
+      if (request.current !== ticket || current.current !== local) return;
       if (
         !state ||
         !Array.isArray(state.transactions) ||
@@ -58,12 +64,12 @@ export default function SyncReview({
       ) {
         throw Error('Check the account email on both devices before continuing.');
       }
-      if (sameLedger(local, state, email.trim().toLowerCase())) {
+      if (canResumeFromCloud(local, state, email.trim().toLowerCase())) {
         const result = await syncStateFromSupabase(email, {
           manual: true,
           matchingCopy: local,
           reviewedVersion: version,
-          isCurrent: () => current.current === local,
+          isCurrent: () => current.current === local && request.current === ticket,
         });
         if (result.success && result.state) {
           onLoad(result.state);
@@ -73,9 +79,9 @@ export default function SyncReview({
       }
       setReview({ local, cloud: state, version, changes: ledgerDifferences(local, state) });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not read cloud copy.');
+      if (request.current === ticket) setError(err instanceof Error ? err.message : 'Could not read cloud copy.');
     } finally {
-      setBusy(false);
+      if (request.current === ticket) setBusy(false);
     }
   }
   async function useCloud() {
@@ -111,7 +117,7 @@ export default function SyncReview({
   return (
     <div className="space-y-3 text-sm">
       <button className="btn-ghost" disabled={busy} onClick={compare}>
-        {busy ? 'Checking…' : active ? 'Refresh comparison' : 'Review differences'}
+        {busy ? 'Checking…' : 'Refresh comparison'}
       </button>
       {error && <p role="alert">{error}</p>}
       {active && (

@@ -1,4 +1,4 @@
-import { beginEdit, ledgerDifferences, sameLedger } from './lib/ledgerVersion';
+import { beginEdit, canResumeFromCloud, ledgerDifferences, sameLedger } from './lib/ledgerVersion';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Mock } from 'vitest';
 
@@ -605,6 +605,25 @@ describe('supabase.ts — sync functions', () => {
       expect(ledgerDifferences(ledger, other).map((r) => r.path)).toEqual(['Profile › Profile photo']);
       expect(JSON.stringify(ledgerDifferences(ledger, other))).not.toContain('private-url');
       expect(sameLedger(ledger, other, email)).toBe(false);
+    });
+    it('resumes only for matching owners, finances and settings despite profile or notification drift', () => {
+      const email = 'test@example.com';
+      const local = makeTestState({
+        cashAccounts: [
+          { id: 'one', name: 'First', balance: 500 },
+          { id: 'two', name: 'Second', balance: 50 },
+        ],
+      });
+      const cloud = {
+        ...local,
+        userProfile: { email, name: 'Changed' },
+        cashAccounts: [...local.cashAccounts].reverse(),
+      };
+      expect(canResumeFromCloud(local, cloud, email)).toBe(true);
+      expect(canResumeFromCloud(local, cloud, 'other@example.com')).toBe(false);
+      expect(canResumeFromCloud(local, { ...cloud, pinEnabled: true }, email)).toBe(false);
+      expect(canResumeFromCloud(local, { ...cloud, cashAccounts: [] }, email)).toBe(false);
+      expect(canResumeFromCloud(local, { ...cloud, currency: 'LKR' }, email)).toBe(false);
     });
     it('blocks stale writes and retains local edits across a conflicting pull', async () => {
       const email = 'test@example.com';

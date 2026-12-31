@@ -4,8 +4,7 @@ import type { AppState } from '../types';
 import { generateUniqueId, isStateDirty, markStateDirty } from '../utils';
 import { withTimeout } from './api';
 
-export const conflictMessage =
-  'The cloud ledger changed. This device has pending edits. Review both copies before choosing which to use.';
+export const conflictMessage = 'The cloud ledger changed. Your local edits are saved on this device.';
 const bases = new Map<string, string>();
 const edits = new Map<string, string>();
 const storageKey = (key: string) => 'cashflow_base_v1:' + key;
@@ -86,6 +85,38 @@ export function sameLedger(local: AppState, remote: Partial<AppState> | null, em
   )
     return false;
   return comparable(ledgerContent(local)) === comparable(ledgerContent(remote));
+}
+
+// Only a pull may adopt the server's presentation data. Pushes still compare
+// every field so they cannot overwrite a newer remote profile or notification.
+export function canResumeFromCloud(local: AppState, remote: Partial<AppState> | null, email: string) {
+  if (
+    !remote ||
+    local.userProfile?.email?.trim().toLowerCase() !== email ||
+    remote.userProfile?.email?.trim().toLowerCase() !== email ||
+    !Array.isArray(remote.cards) ||
+    !Array.isArray(remote.transactions) ||
+    !Array.isArray(remote.cashAccounts) ||
+    !Array.isArray(remote.debts) ||
+    !Array.isArray(remote.notifications)
+  )
+    return false;
+  function financialContent(state: Partial<AppState>) {
+    const content = ledgerContent(state);
+    delete content.notifications;
+    delete content.userProfile;
+    // Top-level collections are keyed by id. Keep payment and settlement history ordered.
+    for (const rows of Object.values(content)) {
+      if (
+        Array.isArray(rows) &&
+        rows.every((row) => typeof row?.id === 'string') &&
+        new Set(rows.map((row) => row.id)).size === rows.length
+      )
+        rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    }
+    return comparable(content);
+  }
+  return financialContent(local) === financialContent(remote);
 }
 
 // Normalize the same defaults applied on load. Timestamp-only writes carry
