@@ -2430,3 +2430,49 @@ main .gradient-card h2 {
     width: 100% !important;
   }
 }
+
+.payoff {
+  color: white;
+  min-width: 0;
+  container-type: inline-size;
+}
+.payoff[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.payoff > summary svg {
+  transition: transform 0.18s;
+}
+.payoff-fields {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+}
+.payoff label {
+  min-width: 0;
+  font-size: 12px;
+}
+.payoff .input {
+  display: block;
+  margin-top: 5px;
+  min-width: 0;
+  width: 100%;
+  background: #253343;
+  color: white;
+  color-scheme: dark;
+  font-size: 16px;
+  padding: 9px;
+}
+.payoff button[aria-pressed='true'] {
+  background: white;
+  color: #193345;
+}
+.payoff td,
+.payoff th {
+  padding: 9px 6px;
+  text-align: right;
+  border-bottom: 1px solid #ffffff30;
+}
+.payoff td:first-child,
+.payoff th:first-child {
+  text-align: left;
+}

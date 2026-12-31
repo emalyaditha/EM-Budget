@@ -1,3 +1,4 @@
+import CardPayoff from './CardPayoff';
 import React, { useState } from 'react';
 import type {
   CashAccount,
@@ -309,6 +310,7 @@ export default function CreditCardManagement({
           </span>
         </div>
 
+        <CardPayoff cards={creditCards} currency={currency} />
         <div className="mt-4 space-y-3">
           {creditCards.length === 0 ? (
             <div className="empty">
