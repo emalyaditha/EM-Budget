@@ -33,6 +33,7 @@ export function rememberVersion(key: string, version: string, state: AppState) {
   bases.set(key, version);
   try {
     localStorage.setItem(storageKey(key), version);
+    localStorage.setItem('em_checked:' + key, JSON.stringify(new Date().toISOString()));
     localStorage.setItem(
       SYNC_BASE,
       JSON.stringify({

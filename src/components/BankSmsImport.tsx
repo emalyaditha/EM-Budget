@@ -87,6 +87,8 @@ export default function BankSmsImport({
   onAddExpense,
 }: SmsProps) {
   const { showToast } = useNotifications();
+  const [queue, enqueue] = useState<string[]>([]);
+  const [learned, remember] = useState('');
   const [sms, setSms] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -146,10 +148,25 @@ export default function BankSmsImport({
     setConfirmed(false);
     const parsed = parseBankSms(value);
     const matched = parsed ? matchCard(cards, parsed.bank, parsed.last4) : '';
+    const previous =
+      parsed?.merchant && parsed.kind === 'expense'
+        ? transactions.filter(
+            (t) =>
+              t.type === 'expense' &&
+              t.title.trim().toLowerCase() === parsed.merchant.trim().toLowerCase() &&
+              EXPENSE_CATEGORIES.some((c) => c === t.category),
+          )
+        : [];
+    const category =
+      previous.length && previous.every((t) => t.category === previous[0].category)
+        ? (previous[0].category as CategoryExpense)
+        : undefined;
+    remember(category || '');
     setDraft(
       parsed
         ? {
             ...parsed,
+            category: category ?? parsed.category,
             date: parsed.date || todayLocal(),
             card: matched,
             bank: parsed.bank || cards.find((c) => c.id === matched)?.bankName || '',
@@ -163,6 +180,11 @@ export default function BankSmsImport({
     );
   }
   function discard() {
+    if (queue.length) {
+      read(queue[0]);
+      enqueue(queue.slice(1));
+      return;
+    }
     read('');
     if (panel.current) panel.current.open = false;
   }
@@ -171,7 +193,10 @@ export default function BankSmsImport({
       ref={panel}
       className="sms-disclosure"
       onToggle={(e) => {
-        if (!e.currentTarget.open) read('');
+        if (!e.currentTarget.open) {
+          read('');
+          enqueue([]);
+        }
       }}
     >
       <summary>
@@ -180,10 +205,45 @@ export default function BankSmsImport({
       </summary>
       <div className="space-y-3 text-sm">
         <p className="text-[var(--ink-2)]">
-          Paste one bank alert. Confirm why the money moved. The message stays on this device. Never paste a PIN or
-          one-time code.
+          Paste one alert or separate multiple alerts with a blank line. Save or discard each one. Closing clears the
+          queue. The message stays on this device. Never paste a PIN or one-time code.
         </p>
+        {queue.length > 0 && (
+          <div className="rounded-xl p-3 bg-[var(--surface-2)]">
+            <strong>SMS inbox · {queue.length + 1} remaining</strong>
+            <p>
+              Reviewing the first message.{' '}
+              {queue.filter((value) => value.trim() === sms.trim()).length > 0 ? 'Repeated message in queue.' : ''}
+            </p>
+            <button
+              className="underline"
+              type="button"
+              onClick={() => {
+                enqueue([]);
+                read('');
+              }}
+            >
+              Clear queue
+            </button>
+          </div>
+        )}
         <textarea
+          onPaste={(e) => {
+            const messages = e.clipboardData
+              .getData('text')
+              .trim()
+              .split(/\r?\n[ \t]*\r?\n+/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+            if (messages.length < 2) return;
+            e.preventDefault();
+            if (messages.length + queue.length > 50 || messages.some((m) => m.length > 2000)) {
+              showToast('error', 'Use up to 50 alerts of 2,000 characters each.');
+              return;
+            }
+            read(messages[0]);
+            enqueue([...messages.slice(1), ...queue]);
+          }}
           aria-label="Bank SMS"
           className="input w-full"
           rows={3}
@@ -194,6 +254,7 @@ export default function BankSmsImport({
           onChange={(e) => read(e.target.value)}
           placeholder="Sampath Bank: Card **1234 spent LKR 1,250.00 at KEELLS on 12/03/2026"
         />
+        {learned && draft?.kind === 'expense' && <p>Suggested from previous purchases · {learned}</p>}
         {sms.trim() && !draft && (
           <p role="alert">
             No single completed transaction detected. Check the message or enter the transaction manually.

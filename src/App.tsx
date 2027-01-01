@@ -3973,6 +3973,104 @@ export default function App() {
                   {activeTab === 'dashboard' && (
                     <LazyTab>
                       <Dashboard
+                        onRecover={(prior, id) => {
+                          const t = prior.transactions.find((row) => row.id === id);
+                          if (
+                            !t ||
+                            !t.accountId ||
+                            !t.accountType ||
+                            !t.referenceId ||
+                            t.charge ||
+                            t.targetAccountId ||
+                            prior.currency !== state.currency ||
+                            state.transactions.some((row) => row.id === id || row.referenceId === t.referenceId) ||
+                            state.expenses.some((row) => row.id === t.referenceId) ||
+                            state.incomes.some((row) => row.id === t.referenceId)
+                          ) {
+                            showToast('Check the currency and linked records before restoring.', 'error');
+                            return;
+                          }
+                          const wallet =
+                            t.accountType === 'card'
+                              ? state.cards.find((row) => row.id === t.accountId)?.cardName
+                              : state.cashAccounts.find((row) => row.id === t.accountId)?.name;
+                          if (!wallet) {
+                            showToast('The original wallet is unavailable.', 'error');
+                            return;
+                          }
+                          if (
+                            !window.confirm(
+                              'Re-enter ' +
+                                t.title +
+                                ' as a new ' +
+                                t.type +
+                                ' of ' +
+                                formatMoney(state.currency, t.amount) +
+                                ' in ' +
+                                wallet +
+                                '? This will change the wallet balance.',
+                            )
+                          )
+                            return;
+                          const expense = prior.expenses.find(
+                            (row) =>
+                              row.id === t.referenceId &&
+                              row.paymentMethodId === t.accountId &&
+                              row.amount === t.amount,
+                          );
+                          const income = prior.incomes.find(
+                            (row) =>
+                              row.id === t.referenceId &&
+                              row.targetAccountId === t.accountId &&
+                              row.amount === t.amount,
+                          );
+                          if (t.type === 'expense' && expense)
+                            handleAddExpense(
+                              expense.title,
+                              expense.description,
+                              t.amount,
+                              t.date,
+                              expense.category,
+                              t.accountId,
+                              t.accountType,
+                            );
+                          else if (t.type === 'income' && income)
+                            handleAddIncome(
+                              t.amount,
+                              t.date,
+                              income.source,
+                              income.category,
+                              t.accountId,
+                              t.accountType,
+                            );
+                          else showToast('Original record unavailable. Review the saved version.', 'error');
+                        }}
+                        onRestore={(snapshot) => {
+                          if (
+                            isStateDirty(userEmail) ||
+                            realtimeSyncStatus === 'error' ||
+                            !isEmailLoadedFromCloud(userEmail)
+                          ) {
+                            showToast('Finish syncing before restoring a version.', 'error');
+                            return;
+                          }
+                          if (
+                            snapshot.userProfile.email.trim().toLowerCase() !== userEmail.trim().toLowerCase() ||
+                            !window.confirm(
+                              'Restore this entire financial ledger on all synced devices? A backup of your current ledger will download first.',
+                            )
+                          )
+                            return;
+                          exportStateAsJSON(state, userEmail);
+                          savePreRestoreBackup(state);
+                          updateState((prev) => ({
+                            ...snapshot,
+                            userProfile: prev.userProfile,
+                            pinEnabled: prev.pinEnabled,
+                            pinCode: prev.pinCode,
+                            notifications: prev.notifications,
+                          }));
+                        }}
                         state={state}
                         userEmail={userEmail}
                         aggregateActiveWealth={aggregateActiveWealth}

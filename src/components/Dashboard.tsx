@@ -24,7 +24,10 @@ import { ProgressBarThick, toneForPercent } from './ui/ProgressRing';
 import { todayLocal } from '../utils';
 import { formatMoney } from '../lib/money';
 
+import Planner from './Planner';
 interface DashboardProps {
+  onRecover: (prior: AppState, id: string) => void;
+  onRestore: (snapshot: AppState) => void;
   onTransfer: () => void;
   state: AppState;
   userEmail?: string;
@@ -98,6 +101,9 @@ function dayLabel(dateStr: string): string {
 }
 
 export default function Dashboard({
+  onRestore,
+  onRecover,
+  userEmail,
   state,
   aggregateActiveWealth,
   totalCashAmount,
@@ -435,6 +441,13 @@ export default function Dashboard({
           </section>
         )}
       </div>
+      <Planner
+        key={userEmail}
+        state={state}
+        email={userEmail || state.userProfile.email}
+        restore={onRestore}
+        recover={onRecover}
+      />
       <div className="overview-columns">
         {/* Recent activity, grouped by day */}
         <section aria-label="Recent activity" className="card p-5 sm:p-6 flex flex-col gap-3 text-left">
