@@ -1,4 +1,4 @@
-import { LayoutDashboard, Wallet, ArrowLeftRight, Menu, Plus } from 'lucide-react';
+import { House, Wallet, ArrowLeftRight, Menu, Plus } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { motion } from 'motion/react';
 
@@ -14,7 +14,7 @@ interface BottomNavigationProps {
 }
 
 const TABS = [
-  { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
+  { id: 'dashboard', label: 'Home', icon: House },
   { id: 'wallets', label: 'Wallets', icon: Wallet },
 ];
 const TABS_RIGHT = [{ id: 'transactions', label: 'Ledger', icon: ArrowLeftRight }];

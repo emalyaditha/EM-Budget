@@ -119,6 +119,7 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
   cloud.debts[0].notes = 'Updated on the phone';
   cloud = Object.assign({}, cloud, { syncRevision: 'different-device' });
   await laptop.getByRole('button', { name: 'Save repayment' }).click();
+  await page.locator('#supabase-sync-error-diagnostic-panel summary').click({ timeout: 8000 });
   await expect(page.locator('#supabase-sync-error-diagnostic-panel').getByText(/The cloud ledger changed/)).toBeVisible(
     { timeout: 8000 },
   );
@@ -237,6 +238,7 @@ test('SMS repayment survives two laptop pulls and a mobile reload without a stal
   });
   await phone.reload();
 
+  await phone.locator('#supabase-sync-error-diagnostic-panel summary').click();
   await expect(phone.getByText('Debts › Sample Shop › Remaining balance')).toBeVisible();
   await expect(phone.getByText('This device · 1,500')).toBeVisible();
   await expect(phone.getByText('Cloud · 1,749.25')).toBeVisible();

@@ -187,6 +187,8 @@ export default function App() {
   const [isAppLocked, setIsAppLocked] = useState(false);
   const [isAppLockInit, setIsAppLockInit] = useState(false);
   const [appLockStatus, setAppLockStatus] = useState<AppLockStatus | null>(null);
+  const openSms = useRef(false);
+  const [reviewExpanded, expandReview] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [quickEntry, setQuickEntry] = useState<'expense' | 'income' | null>(null);
   const [walletAction, setWalletAction] = useState<'transfer' | 'card' | null>(null);
@@ -3946,14 +3948,16 @@ export default function App() {
 
                 {/* Supabase Error Diagnostics Banner */}
                 {realtimeSyncStatus === 'error' && (
-                  <div
-                    className="bg-red-950/20 border border-red-900/60 p-5 rounded-[24px] space-y-3 shadow-lg animate-fade-in"
+                  <details
+                    open={reviewExpanded}
+                    onToggle={(e) => expandReview(e.currentTarget.open)}
                     id="supabase-sync-error-diagnostic-panel"
+                    className="sync-warning"
                   >
-                    <div className="flex gap-2 items-center text-red-500 font-bold text-xs">
-                      <CloudOff size={15} className="shrink-0" />
-                      <span>Cloud sync paused</span>
-                    </div>
+                    <summary>
+                      <CloudOff size={17} />
+                      Cloud sync paused <span>Review</span>
+                    </summary>
                     <p className="text-sm text-[var(--ink-2)] break-words">
                       {realtimeSyncError ||
                         'Your changes may only be on this device. Check Settings before continuing.'}
@@ -3964,7 +3968,7 @@ export default function App() {
                     <button className="btn-ghost" onClick={() => exportStateAsJSON(state, userEmail)}>
                       Export local backup
                     </button>
-                  </div>
+                  </details>
                 )}
 
                 {/* Active Canvas Body */}
@@ -3973,6 +3977,10 @@ export default function App() {
                   {activeTab === 'dashboard' && (
                     <LazyTab>
                       <Dashboard
+                        onSms={() => {
+                          openSms.current = true;
+                          setActiveTab('inflow_outflow');
+                        }}
                         onRecover={(prior, id) => {
                           const t = prior.transactions.find((row) => row.id === id);
                           if (
@@ -4156,6 +4164,7 @@ export default function App() {
                       <div className="entry-workspace">
                         <div className="col-span-1 lg:col-span-5 xl:col-span-4 w-full">
                           <InflowsOutflows
+                            openSms={openSms}
                             transactions={state.transactions}
                             loans={state.loansGiven}
                             debts={state.debts}

@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { MessageSquareText, Trash2 } from 'lucide-react';
 import type { BankCard, CashAccount, Transaction, CategoryExpense, CategoryIncome, LoanGiven, Debt } from '../types';
 import { matchCard, parseBankSms } from '../lib/bankSms';
@@ -22,6 +22,7 @@ const options = {
   ],
 };
 export interface SmsProps {
+  openSms?: { current: boolean };
   loans: LoanGiven[];
   debts: Debt[];
   onAddIncome: (
@@ -75,6 +76,7 @@ type Draft = NonNullable<ReturnType<typeof parseBankSms>> & {
   assumedDate: boolean;
 };
 export default function BankSmsImport({
+  openSms,
   cards,
   cashAccounts,
   currency,
@@ -93,6 +95,14 @@ export default function BankSmsImport({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const panel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (openSms?.current && panel.current) {
+      openSms.current = false;
+      panel.current.open = true;
+      panel.current.querySelector('textarea')?.focus({ preventScroll: true });
+      panel.current.scrollIntoView({ block: 'start' });
+    }
+  }, [openSms]);
   const active = cards.filter((c) => !c.isCanceled && !c.isFrozen);
   const card = active.find((c) => c.id === draft?.card);
   const withdrawal = draft?.kind === 'withdrawal';

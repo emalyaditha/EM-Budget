@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { AlertsPanel } from './AlertsPanel';
+import { useState, useRef, useEffect } from 'react';
 import { CalendarDays, History, SlidersHorizontal, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { AppState } from '../types';
 import {
@@ -19,21 +20,30 @@ export default function Planner({
   state,
   email,
   restore,
+  hero,
   recover,
 }: {
   state: AppState;
   email: string;
   restore: (snapshot: AppState) => void;
+  hero: (free: number, daily: number, until: string, openPlan: () => void, tools: React.ReactNode) => React.ReactNode;
   recover: (prior: AppState, id: string) => void;
 }) {
   const today = todayLocal();
   const [tab, open] = useState('');
+  const expanded = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (tab) expanded.current?.scrollIntoView({ block: 'nearest' });
+  }, [tab]);
+  const [allDue, setAllDue] = useState(false);
   const [day, select] = useState(today);
   const [error, warn] = useState('');
   const key = localKey(email);
   const [plan, set] = useState(() => readLocal(key, defaultPlan));
   const end = monthDate(day, 0, 31);
-  const f = forecast(state, plan, today, end);
+  const f = forecast(state, plan, today, end > monthDate(today, 1, 31) ? end : monthDate(today, 1, 31));
+  const upcomingEnd = monthDate(today, 1, Number(today.slice(-2)));
+  const upcoming = f.items.filter((item) => item.amount < 0 && item.date <= upcomingEnd);
   const money = (n: number) => formatMoney(state.currency, n, { signed: true });
   function save(next: typeof plan) {
     try {
@@ -64,48 +74,103 @@ export default function Planner({
     ['Calendar', CalendarDays],
     ['History', History],
   ] as const;
-  return (
-    <section aria-label="Financial planner" className="card p-4 sm:p-6 text-left space-y-4 text-sm">
-      <div className="flex flex-wrap justify-between items-center gap-4">
-        <div>
-          <p className="eyebrow">
-            {f.free < 0 ? 'Projected shortfall' : 'Safe to spend'} · through {label(f.until)}
-          </p>
-          <strong className={'block text-3xl tracking-tight my-1 ' + (f.free < 0 ? 'text-red-500' : '')}>
-            {money(Math.abs(f.free))}
-          </strong>
-          <p>
-            {money(f.daily)} per day · {money(f.total + plan.reserve)} set aside
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1 rounded-2xl bg-[var(--surface-2)] p-1">
-          {buttons.map(([name, Icon]) => (
-            <button
-              key={name}
-              aria-expanded={tab === name}
-              className={
-                'flex items-center justify-center gap-1 p-2.5 rounded-xl font-semibold text-xs transition-colors ' +
-                (tab === name ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : 'hover:bg-[var(--surface)]')
-              }
-              onClick={() => open(tab === name ? '' : name)}
-            >
-              <Icon size={15} />
-              {name}
-            </button>
-          ))}
-        </div>
+
+  const [wide, setWide] = useState(() => window.matchMedia?.('(min-width: 851px)').matches ?? false);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(min-width: 851px)');
+    if (!mq) return;
+    const update = () => setWide(mq.matches);
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+  const previewCount = wide ? 3 : 1;
+  const tools = (
+    <div className="plan-tools">
+      <div className="flex flex-wrap gap-1 rounded-2xl bg-[var(--surface-2)] p-1">
+        {buttons.map(([name, Icon]) => (
+          <button
+            key={name}
+            aria-expanded={tab === name}
+            className={
+              'flex items-center justify-center gap-1 p-2.5 rounded-xl font-semibold text-xs transition-colors ' +
+              (tab === name ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : 'hover:bg-[var(--surface)]')
+            }
+            onClick={() => open(tab === name ? '' : name)}
+          >
+            <Icon size={15} />
+            {name}
+          </button>
+        ))}
       </div>
-      {state.cards.some((c) => c.cardType === 'Credit' && c.currentBalance < 0 && (!c.minPayment || !c.dueDate)) && (
-        <p className="text-[var(--ink-2)]">
-          A credit card has no minimum or due date. Its payment is excluded from this estimate.
-        </p>
+    </div>
+  );
+  return (
+    <section aria-label="Financial planner" className="plan-stage text-left text-sm">
+      {hero(
+        f.free,
+        f.daily,
+        date(f.until).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+        () => open(tab === 'Plan' ? '' : 'Plan'),
+        tools,
       )}
+      <div className="plan-side">
+        <div className="due-heading">
+          <h2>{upcoming[0]?.date < today ? 'Payment overdue' : wide ? 'Upcoming payments' : 'Next payment'}</h2>
+          {upcoming.length > previewCount ? (
+            <button onClick={() => setAllDue(!allDue)}>
+              {allDue ? 'Show less' : 'See all (' + upcoming.length + ')'}
+              <ChevronRight size={16} />
+            </button>
+          ) : (
+            <span className="text-xs text-[var(--ink-3)]">
+              {upcoming.some((i) => i.date < today) ? 'Includes overdue' : 'Due within a month'}
+            </span>
+          )}
+        </div>
+        {!upcoming.length && <p className="py-4 text-[var(--ink-2)]">No payments scheduled in the next month.</p>}
+        {upcoming.slice(0, allDue ? undefined : previewCount).map((bill, i) => (
+          <button
+            key={bill.date + bill.title + i}
+            className="due-entry"
+            onClick={() => {
+              select(bill.date);
+              open('Calendar');
+            }}
+          >
+            <span className="due-date">
+              {date(bill.date).toLocaleDateString('en-GB', { month: 'short' })}
+              <b>{bill.date.slice(-2)}</b>
+            </span>
+            <span className="due-title">
+              <b>{bill.title}</b>
+              <small>
+                {bill.date < today ? 'Overdue · ' : ''}
+                {bill.group}
+              </small>
+            </span>
+            <strong>{money(-bill.amount)}</strong>
+          </button>
+        ))}
+        {state.cards.some((c) => c.cardType === 'Credit' && c.currentBalance < 0 && (!c.minPayment || !c.dueDate)) && (
+          <p className="text-[var(--ink-2)]">
+            A credit card has no minimum or due date. Its payment is excluded from this estimate.
+          </p>
+        )}
+        <AlertsPanel state={state} />
+      </div>
       {error && <p role="alert">{error}</p>}
       {tab && (
-        <div key={tab} className="border-t border-[var(--line)] pt-4 animate-fade-in space-y-3">
+        <div
+          ref={expanded}
+          key={tab}
+          className="plan-expanded border-t border-[var(--line)] pt-4 animate-fade-in space-y-3"
+        >
           {tab === 'Plan' && (
             <>
-              <h3 className="font-bold">Spending plan</h3>
+              <h3 className="font-bold">Spending plan through {label(f.until)}</h3>
+              <p>
+                {money(f.total + plan.reserve)} set aside · {money(f.daily)} per day
+              </p>
               <p>Cash and available debit balances · {money(f.available)}</p>
               <p className="text-[var(--ink-2)]">
                 Excludes locked funds, credit limits and expected income. Includes recorded debt deadlines, active

@@ -11,6 +11,7 @@ interface QuickActionModalProps {
   onCreateWallet?: () => void;
   onClose: () => void;
   state: AppState;
+  initialWallet?: string;
   initialType?: 'expense' | 'income';
   onAddIncome?: (
     amount: number,
@@ -37,6 +38,7 @@ export function QuickActionModal({
   onClose,
   state,
   onCreateWallet,
+  initialWallet = 'all',
   initialType = 'expense',
   onAddIncome,
   onAddExpense,
@@ -59,14 +61,21 @@ export function QuickActionModal({
 
   useEffect(() => {
     if (isOpen) {
-      if (state.cashAccounts.length > 0) {
+      if (initialWallet !== 'all') {
+        const valid =
+          state.cashAccounts.some((c) => 'cash-' + c.id === initialWallet) ||
+          state.cards.some(
+            (c) => 'card-' + c.id === initialWallet && c.cardType === 'Debit' && !c.isFrozen && !c.isCanceled,
+          );
+        setTxAccountId(valid ? initialWallet : '');
+      } else if (state.cashAccounts.length > 0) {
         setTxAccountId(`cash-${state.cashAccounts[0].id}`);
       } else {
         const card = state.cards.find((c) => c.cardType === 'Debit' && !c.isCanceled && !c.isFrozen);
         setTxAccountId(card ? 'card-' + card.id : '');
       }
     }
-  }, [isOpen, state.cashAccounts, state.cards]);
+  }, [isOpen, initialWallet, state.cashAccounts, state.cards]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

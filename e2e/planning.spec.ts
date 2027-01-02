@@ -29,16 +29,23 @@ test('mobile plan, calendar, batch SMS and recovery', async ({ page }) => {
   );
   await page.goto('/');
   const area = page.getByLabel('Financial planner');
-  await expect(area.getByText('Rs.10,000', { exact: true })).toBeVisible();
+  await expect(area.locator('.wallet-value strong')).toHaveText('Rs.10,000');
+  await area.getByLabel('Choose wallet').selectOption('card:a');
+  await expect(area.locator('.wallet-select > span:first-child')).toHaveText('Daily');
+  await area.getByLabel('Choose wallet').selectOption('all');
+
   await area.getByRole('button', { name: 'Calendar' }).click();
   await area.getByLabel('Event name').fill('Electricity');
   await area.getByLabel('Planned amount').fill('250');
   await area.getByText('Add to calendar').click();
   await expect(area.getByText('Rs.9,750', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.getByRole('button', { name: 'Ledger', exact: true }).click();
+  await area.getByRole('button', { name: 'Hide wallet balances' }).click();
+  await expect(area.getByText('Rs.10,000', { exact: true })).toHaveCount(0);
+  await area.getByRole('button', { name: 'Show wallet balances' }).click();
+  await area.getByRole('button', { name: 'Paste SMS' }).click();
   const panel = page.locator('.sms-disclosure');
-  await panel.locator('summary').click();
+  await expect(panel.getByLabel('Bank SMS', { exact: true })).toBeVisible();
   await panel.getByLabel('Bank SMS', { exact: true }).evaluate((el) => {
     const data = new DataTransfer();
     data.setData(
@@ -53,12 +60,12 @@ test('mobile plan, calendar, batch SMS and recovery', async ({ page }) => {
   await expect.poll(() => cloud.cards[0].currentBalance).toBe(9750);
   await page.getByRole('button', { name: 'Home', exact: true }).click();
   await area.getByRole('button', { name: 'History' }).click();
-  await area.locator('summary').first().click();
+  await area.locator('.plan-expanded summary').first().click();
   page.once('dialog', (d) => d.accept());
   await area.getByRole('button', { name: 'Restore version' }).first().click();
   await expect.poll(() => cloud.cards[0].currentBalance).toBe(10000);
   expect(cloud.transactions).toHaveLength(0);
-  await area.locator('summary').first().click();
+  await area.locator('.plan-expanded summary').first().click();
   page.once('dialog', (d) => d.accept());
   await area.getByRole('button', { name: 'Re-enter expense' }).first().click();
   await expect.poll(() => cloud.cards[0].currentBalance).toBe(9750);
