@@ -1,46 +1,36 @@
-import type React from 'react';
-import { Plus, ArrowDownLeft, Send, BarChart3 } from 'lucide-react';
-import type { Transaction } from '../../types';
-import { AnimatedCountUp } from '../ui/AnimatedCountUp';
+import { useRef, useState } from 'react';
+import {
+  ReceiptText,
+  ArrowDownToLine,
+  ArrowLeftRight,
+  MessageSquareMore,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  ChartNoAxesCombined,
+} from 'lucide-react';
 import { formatMoney } from '../../lib/money';
+import type { AppState } from '../../types';
 
 interface DashboardHeroProps {
   currency: string;
   aggregateActiveWealth: number;
   totalCashAmount?: number;
   totalDebitCardsAmount?: number;
-  userName?: string;
   currentMonthInflow?: number;
   currentMonthOutflow?: number;
   todayOutflow?: number;
-  transactions?: Transaction[];
-  onAddExpense?: () => void;
-  onAddIncome?: () => void;
+  onAddExpense?: (account: string) => void;
+  onAddIncome?: (account: string) => void;
   onViewTransactions?: () => void;
   onSend?: () => void;
-}
-
-function getFirstName(full: string) {
-  if (!full) return '';
-  const n = full.trim().split(/\s+/)[0];
-  return n.charAt(0).toUpperCase() + n.slice(1);
-}
-
-function QuickAction({
-  label,
-  onClick,
-  icon: Icon,
-}: {
-  label: string;
-  onClick?: () => void;
-  icon: React.ComponentType<{ size?: number }>;
-}) {
-  return (
-    <button type="button" onClick={onClick}>
-      <Icon size={18} />
-      {label}
-    </button>
-  );
+  onSms?: () => void;
+  wallets?: Pick<AppState, 'cards' | 'cashAccounts'>;
+  until?: string;
+  free?: number;
+  daily?: number;
+  tools?: React.ReactNode;
+  onPlan?: () => void;
 }
 
 export function DashboardHero({
@@ -51,65 +41,122 @@ export function DashboardHero({
   currentMonthInflow = 0,
   currentMonthOutflow = 0,
   todayOutflow = 0,
-  userName = '',
   onAddExpense,
   onAddIncome,
   onViewTransactions,
   onSend,
+  onSms,
+  wallets,
+  until,
+  free = 0,
+  daily = 0,
+  onPlan,
+  tools,
 }: DashboardHeroProps) {
-  const firstName = getFirstName(userName);
-  const liquidCash = totalCashAmount + totalDebitCardsAmount;
-  const net = currentMonthInflow - currentMonthOutflow;
-  const positive = net >= 0;
-
+  const [key, choose] = useState('all');
+  const [hidden, hide] = useState(false);
+  const start = useRef<number | null>(null);
+  const entries = [
+    { id: 'all', name: 'Cash & debit', amount: totalCashAmount + totalDebitCardsAmount },
+    ...(wallets?.cards ?? [])
+      .filter((c) => !c.isCanceled)
+      .map((c) => ({ id: 'card:' + c.id, name: c.cardName, amount: c.currentBalance })),
+    ...(wallets?.cashAccounts ?? []).map((c) => ({ id: 'cash:' + c.id, name: c.name, amount: c.balance })),
+  ];
+  const index = Math.max(
+    0,
+    entries.findIndex((x) => x.id === key),
+  );
+  const selected = entries[index];
+  const money = (amount: number) => (hidden ? '••••••' : formatMoney(currency, amount, { signed: true }));
+  const controls = [
+    ['Expense', ReceiptText, () => onAddExpense?.(selected.id.replace(':', '-'))],
+    ['Income', ArrowDownToLine, () => onAddIncome?.(selected.id.replace(':', '-'))],
+    ['Transfer', ArrowLeftRight, onSend],
+    ['Paste SMS', MessageSquareMore, onSms],
+  ] as const;
   return (
-    <section className="balance-panel" aria-label="Balance overview">
-      <h1>{firstName ? `Welcome back, ${firstName}` : 'Overview'}</h1>
-      {/* Giant balance + delta chip */}
-      <div className="balance-total flex flex-col gap-2.5">
-        <p className="eyebrow !text-[10px]">Total balance</p>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <p className={`money-display ${liquidCash < 0 ? 'text-[var(--danger)]' : 'text-[var(--ink)]'}`}>
-            <AnimatedCountUp value={liquidCash} duration={450} prefix={`${currency} `} />
-          </p>
-          <span className={`delta-chip ${positive ? 'delta-up' : 'delta-down'}`} title="This month net">
-            {positive ? '▲' : '▼'} {formatMoney(currency, net, { maxFractionDigits: 0 })}
-          </span>
+    <section className="wallet-stage" aria-label="Balance overview">
+      <div
+        className="wallet-deck"
+        onTouchStart={(e) => {
+          start.current = e.touches[0].clientX;
+        }}
+        onTouchEnd={(e) => {
+          if (start.current === null) return;
+          const distance = e.changedTouches[0].clientX - start.current;
+          if (Math.abs(distance) > 50)
+            choose(entries[(index + (distance < 0 ? 1 : -1) + entries.length) % entries.length].id);
+          start.current = null;
+        }}
+      >
+        <img src="/blue-wallet.png" alt="" fetchPriority="high" className="wallet-art" />
+        <div className="wallet-face">
+          <div className="wallet-label">
+            <button aria-label={hidden ? 'Show wallet balances' : 'Hide wallet balances'} onClick={() => hide(!hidden)}>
+              {hidden ? <EyeOff /> : <Eye />}
+            </button>
+            <h1>{free < 0 ? 'Projected shortfall' : 'Safe to spend'}</h1>
+          </div>
+          <button className="wallet-plan" onClick={onPlan}>
+            <strong style={{ fontSize: money(Math.abs(free)).length > 10 ? 'clamp(18px, 8.1cqw, 42px)' : undefined }}>
+              {money(Math.abs(free))}
+            </strong>
+            <small>
+              <span>{money(daily)} / day</span> · <span>to {until}</span>
+            </small>
+          </button>
+          <label className="wallet-select">
+            <span>{selected.name}</span>
+            <span className="wallet-value">
+              <strong key={selected.id} className="animate-fade-in" aria-live="polite">
+                {money(selected.amount)}
+              </strong>
+              <ChevronDown size={18} />
+            </span>
+            <select aria-label="Choose wallet" value={selected.id} onChange={(e) => choose(e.currentTarget.value)}>
+              {entries.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.name}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-        <p className="text-[11px] money text-[var(--ink-3)]">
-          Net worth{' '}
-          <span className={aggregateActiveWealth < 0 ? 'text-[var(--danger)] font-semibold' : undefined}>
-            {formatMoney(currency, aggregateActiveWealth, { maxFractionDigits: 0 })}
-          </span>
-        </p>
       </div>
-
-      {/* Income / spend strip */}
-      <div className="balance-month">
-        <div className="rounded-[var(--r-sm)] border border-[var(--line)] bg-[var(--surface-2)] p-3.5">
-          <p className="eyebrow !text-[9px]">Income · month</p>
-          <p className="money text-sm font-bold mt-1" style={{ color: 'var(--success)' }}>
-            {formatMoney(currency, currentMonthInflow, { maxFractionDigits: 0 })}
-          </p>
-        </div>
-        <div className="rounded-[var(--r-sm)] border border-[var(--line)] bg-[var(--surface-2)] p-3.5">
-          <p className="eyebrow !text-[9px]">Spent · month</p>
-          <p className="money text-sm font-bold mt-1" style={{ color: 'var(--danger)' }}>
-            {formatMoney(currency, currentMonthOutflow, { maxFractionDigits: 0 })}
-          </p>
-        </div>
-        <div title="Spent today">
-          <p className="eyebrow">Spent &middot; today</p>
-          <p className="money">
-            {todayOutflow > 0 ? formatMoney(currency, todayOutflow, { maxFractionDigits: 0 }) : 'No spend yet'}
-          </p>
-        </div>
+      <div className="wallet-actions">
+        {controls.map(([label, Icon, click]) => (
+          <button key={label} onClick={click}>
+            <span>
+              <Icon size={23} />
+            </span>
+            {label}
+          </button>
+        ))}
       </div>
-      <div className="balance-actions">
-        <QuickAction label="Expense" icon={Plus} onClick={onAddExpense} />
-        <QuickAction label="Income" icon={ArrowDownLeft} onClick={onAddIncome} />
-        <QuickAction label="Transfer" icon={Send} onClick={onSend} />
-        <QuickAction label="Reports" icon={BarChart3} onClick={onViewTransactions} />
+      <div className="wallet-toolbar">
+        {tools}
+        <details className="wallet-stats">
+          <summary>
+            Month <ChevronDown size={15} />
+          </summary>
+          <dl>
+            {[
+              ['Income · month', money(currentMonthInflow)],
+              ['Spent · month', money(currentMonthOutflow)],
+              ['Spent · today', todayOutflow ? money(todayOutflow) : 'No spend yet'],
+              ['Net worth', money(aggregateActiveWealth)],
+            ].map(([title, value]) => (
+              <div key={title}>
+                <dt>{title}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <button onClick={onViewTransactions}>
+            <ChartNoAxesCombined size={16} /> Open reports
+          </button>
+        </details>
       </div>
     </section>
   );

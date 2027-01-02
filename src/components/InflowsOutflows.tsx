@@ -21,6 +21,7 @@ interface InflowsOutflowsProps extends SmsProps {
 }
 
 export default function InflowsOutflows({
+  openSms,
   cashAccounts,
   cards,
   transactions,
@@ -260,6 +261,7 @@ export default function InflowsOutflows({
       </div>
 
       <BankSmsImport
+        openSms={openSms}
         {...{ cards, cashAccounts, currency, transactions, loans, debts, onMove, onFinance, onAddIncome, onAddExpense }}
       />
 

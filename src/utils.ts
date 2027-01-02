@@ -1,3 +1,4 @@
+import { archive, historyKey, localKey } from './lib/financialPlan';
 import type {
   AppState,
   Transaction,
@@ -127,11 +128,14 @@ export function clearTombstones(ownerEmail?: string) {
 // sync completes, so the owner check must be enforced here).
 export function saveStateToStorage(state: AppState, ownerEmail?: string) {
   try {
+    const previous = localStorage.getItem(STORAGE_KEY);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (ownerEmail) archive(previous, state, ownerEmail);
     if (ownerEmail) localStorage.setItem(STORAGE_OWNER_KEY, ownerEmail.trim().toLowerCase());
   } catch (error) {
     // A recoverable comparison cache must never crowd out pending edits.
     try {
+      if (ownerEmail) localStorage.removeItem(historyKey(ownerEmail));
       localStorage.removeItem(SYNC_BASE);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       if (ownerEmail) localStorage.setItem(STORAGE_OWNER_KEY, ownerEmail.trim().toLowerCase());
@@ -198,6 +202,9 @@ export function clearLocalLedger(email: string) {
   const owner = localStorage.getItem(STORAGE_OWNER_KEY)?.trim().toLowerCase();
   if (!owner || owner === key) localStorage.removeItem(STORAGE_KEY);
   localStorage.removeItem(SYNC_BASE);
+  localStorage.removeItem(historyKey(key));
+  localStorage.removeItem(localKey(key));
+  localStorage.removeItem('em_checked:' + key);
   const backup = localStorage.getItem(RESTORE_BACKUP_KEY);
   if (backup && JSON.parse(backup)?.userProfile?.email?.trim().toLowerCase() === key)
     localStorage.removeItem(RESTORE_BACKUP_KEY);

@@ -15,7 +15,7 @@ import {
 } from 'recharts';
 import { DashboardHero } from './dashboard/DashboardHero';
 import { QuickActionModal } from './dashboard/QuickActionModal';
-import { AlertsPanel } from './AlertsPanel';
+
 import { maskCardNumber } from './ui/CardFace';
 import { TransactionRow } from './ui/TransactionRow';
 import { CategoryChip } from './ui/CategoryChip';
@@ -24,7 +24,11 @@ import { ProgressBarThick, toneForPercent } from './ui/ProgressRing';
 import { todayLocal } from '../utils';
 import { formatMoney } from '../lib/money';
 
+import Planner from './Planner';
 interface DashboardProps {
+  onSms: () => void;
+  onRecover: (prior: AppState, id: string) => void;
+  onRestore: (snapshot: AppState) => void;
   onTransfer: () => void;
   state: AppState;
   userEmail?: string;
@@ -98,6 +102,10 @@ function dayLabel(dateStr: string): string {
 }
 
 export default function Dashboard({
+  onRestore,
+  onSms,
+  onRecover,
+  userEmail,
   state,
   aggregateActiveWealth,
   totalCashAmount,
@@ -330,7 +338,9 @@ export default function Dashboard({
     return null;
   };
 
-  const openQuick = (type: 'expense' | 'income') => {
+  const [quickWallet, setQuickWallet] = useState('all');
+  const openQuick = (type: 'expense' | 'income', wallet: string) => {
+    setQuickWallet(wallet);
     setTxType(type);
     setIsQuickTxOpen(true);
   };
@@ -340,108 +350,43 @@ export default function Dashboard({
       className="flex flex-col bg-[var(--bg)] text-[var(--ink)] font-sans animate-fade-in gap-4 px-4 sm:px-6 py-5 max-w-[1280px] mx-auto w-full"
       id="command-dashboard"
     >
-      <AlertsPanel state={state} />
-
-      <div className="overview-spread">
-        <DashboardHero
-          currency={state.currency}
-          aggregateActiveWealth={aggregateActiveWealth}
-          totalCashAmount={totalCashAmount}
-          totalDebitCardsAmount={totalDebitCardsAmount}
-          userName={state.userProfile?.name && state.userProfile.name !== 'User' ? state.userProfile.name : ''}
-          currentMonthInflow={currentMonthInflow}
-          currentMonthOutflow={currentMonthOutflow}
-          todayOutflow={todayOutflow}
-          transactions={state.transactions}
-          onAddExpense={() => openQuick('expense')}
-          onAddIncome={() => openQuick('income')}
-          onViewTransactions={() => setActiveTab('reports')}
-          onSend={onTransfer}
-        />
-
-        {!cashAccounts.length && !debitCards.length && !state.transactions.length ? (
-          <section className="setup-wallet">
-            <div>
-              <h2>Start with a wallet</h2>
-              <p>Add your cash balance or a bank card to track spending and see your net worth over time.</p>
-              <button className="btn-primary" onClick={() => setActiveTab('accounts')}>
-                Add a wallet <ArrowRight size={16} />
-              </button>
-            </div>
-          </section>
-        ) : (
-          <section aria-label="Portfolio trend" className="card p-5 sm:p-6 flex flex-col gap-5 text-left">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-              <div className="space-y-1">
-                <p className="eyebrow">Portfolio trend</p>
-                <p className="text-[11px] text-[var(--ink-3)]">Net worth · {currentMonthLabel}</p>
-              </div>
-              <SegmentedControl
-                ariaLabel="Trend range"
-                layoutId="dash-trend"
-                value={timeRange}
-                onChange={(id) => setTimeRange(id)}
-                options={[
-                  { id: '1W', label: '1W' },
-                  { id: '1M', label: '1M' },
-                  { id: '3M', label: '3M' },
-                  { id: 'YTD', label: 'YTD' },
-                  { id: '1Y', label: '1Y' },
-                  { id: 'All', label: 'All' },
-                ]}
-              />
-            </div>
-            <div className="trend-plot">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={fullTrendChartData} margin={{ left: -10, right: 6, top: 6, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
-                  <XAxis
-                    dataKey="date"
-                    minTickGap={32}
-                    tickFormatter={formatXAxis}
-                    stroke="var(--ink-3)"
-                    fontSize={10}
-                    fontFamily="JetBrains Mono"
-                    dy={8}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    stroke="var(--ink-3)"
-                    fontSize={10}
-                    fontFamily="JetBrains Mono"
-                    dx={-6}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(val) => `${state.currency}${val >= 1000 ? (val / 1000).toFixed(0) + 'k' : val}`}
-                  />
-                  <RechartsTooltip
-                    content={<CustomChartTooltip />}
-                    cursor={{ stroke: 'var(--line-strong)', strokeWidth: 1, strokeDasharray: '3 3' }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="value"
-                    stroke="var(--ink)"
-                    strokeWidth={2.5}
-                    fill="var(--ink)"
-                    fillOpacity={0.06}
-                    dot={false}
-                    isAnimationActive={false}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
+      <Planner
+        key={userEmail}
+        state={state}
+        email={userEmail || state.userProfile.email}
+        restore={onRestore}
+        recover={onRecover}
+        hero={(free, daily, until, openPlan, tools) => (
+          <DashboardHero
+            currency={state.currency}
+            aggregateActiveWealth={aggregateActiveWealth}
+            totalCashAmount={totalCashAmount}
+            totalDebitCardsAmount={totalDebitCardsAmount}
+            currentMonthInflow={currentMonthInflow}
+            currentMonthOutflow={currentMonthOutflow}
+            todayOutflow={todayOutflow}
+            wallets={state}
+            free={free}
+            until={until}
+            daily={daily}
+            onPlan={openPlan}
+            tools={tools}
+            onSms={onSms}
+            onAddExpense={(wallet) => openQuick('expense', wallet)}
+            onAddIncome={(wallet) => openQuick('income', wallet)}
+            onViewTransactions={() => setActiveTab('reports')}
+            onSend={onTransfer}
+          />
         )}
-      </div>
+      />
+
       <div className="overview-columns">
         {/* Recent activity, grouped by day */}
         <section aria-label="Recent activity" className="card p-5 sm:p-6 flex flex-col gap-3 text-left">
           <div className="flex justify-between items-center">
             <p className="eyebrow">Recent activity</p>
             <button
-              onClick={() => setActiveTab('reports')}
+              onClick={() => setActiveTab('inflow_outflow')}
               className="text-[11px] font-bold text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
               See all <ArrowRight size={12} />
@@ -456,7 +401,6 @@ export default function Dashboard({
             <div>
               {groupedActivity.map((group) => (
                 <div key={group.day}>
-                  <p className="day-head eyebrow !text-[10px]">{group.day}</p>
                   <div className="divide-y divide-[var(--line)]">
                     {group.items.map((t) => {
                       const isInc =
@@ -468,7 +412,7 @@ export default function Dashboard({
                         <div key={`${t.logType}-${t.id}`} className="[&:last-child]:border-b-0">
                           <TransactionRow
                             title={t.title}
-                            subtitle={t.accountType === 'cash' ? 'Cash' : 'Card'}
+                            subtitle={group.day}
                             category={t.category}
                             isIncome={isInc}
                             amountText={formatMoney(state.currency, t.amount)}
@@ -485,6 +429,81 @@ export default function Dashboard({
         </section>
         {/* Spend mix donut + budget rings */}
         <div className="overview-insights">
+          {!cashAccounts.length && !debitCards.length && !state.transactions.length ? (
+            <section className="setup-wallet">
+              <div>
+                <h2>Start with a wallet</h2>
+                <p>Add your cash balance or a bank card to track spending and see your net worth over time.</p>
+                <button className="btn-primary" onClick={() => setActiveTab('accounts')}>
+                  Add a wallet <ArrowRight size={16} />
+                </button>
+              </div>
+            </section>
+          ) : (
+            <section aria-label="Portfolio trend" className="card p-5 sm:p-6 flex flex-col gap-5 text-left">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                <div className="space-y-1">
+                  <p className="eyebrow">Portfolio trend</p>
+                  <p className="text-[11px] text-[var(--ink-3)]">Net worth · {currentMonthLabel}</p>
+                </div>
+                <SegmentedControl
+                  ariaLabel="Trend range"
+                  layoutId="dash-trend"
+                  value={timeRange}
+                  onChange={(id) => setTimeRange(id)}
+                  options={[
+                    { id: '1W', label: '1W' },
+                    { id: '1M', label: '1M' },
+                    { id: '3M', label: '3M' },
+                    { id: 'YTD', label: 'YTD' },
+                    { id: '1Y', label: '1Y' },
+                    { id: 'All', label: 'All' },
+                  ]}
+                />
+              </div>
+              <div className="trend-plot">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={fullTrendChartData} margin={{ left: -10, right: 6, top: 6, bottom: 0 }}>
+                    <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
+                    <XAxis
+                      dataKey="date"
+                      minTickGap={32}
+                      tickFormatter={formatXAxis}
+                      stroke="var(--ink-3)"
+                      fontSize={10}
+                      fontFamily="JetBrains Mono"
+                      dy={8}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <YAxis
+                      stroke="var(--ink-3)"
+                      fontSize={10}
+                      fontFamily="JetBrains Mono"
+                      dx={-6}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(val) => `${state.currency}${val >= 1000 ? (val / 1000).toFixed(0) + 'k' : val}`}
+                    />
+                    <RechartsTooltip
+                      content={<CustomChartTooltip />}
+                      cursor={{ stroke: 'var(--line-strong)', strokeWidth: 1, strokeDasharray: '3 3' }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="value"
+                      stroke="var(--ink)"
+                      strokeWidth={2.5}
+                      fill="var(--ink)"
+                      fillOpacity={0.06}
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          )}
           {(cashAccounts.length > 0 || debitCards.length > 0) && (
             <section aria-label="Accounts" className="account-directory">
               <div className="flex items-center justify-between">
@@ -577,7 +596,6 @@ export default function Dashboard({
               </div>
             )}
           </section>
-
           <section aria-label="Budgets" className="card p-5 lg:col-span-7 flex flex-col gap-4 text-left">
             <div className="flex items-center justify-between">
               <p className="eyebrow">Budgets</p>
@@ -625,6 +643,7 @@ export default function Dashboard({
         onClose={() => setIsQuickTxOpen(false)}
         state={state}
         initialType={txType}
+        initialWallet={quickWallet}
         onAddIncome={onAddIncome}
         onAddExpense={onAddExpense}
       />
